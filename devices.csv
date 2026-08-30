@@ -1,0 +1,14 @@
+deviceId,deviceType,farm,location,installDate,status,panelArea,efficiency,degradation,currentOutput,capacityKW,tempThreshold,currentTemp,currentOutputKW,irradiance,temperature,windSpeed,gridVoltage,ratedVoltage,capacity
+DEV001,Panel,Ambattur,Block-A,2023-01-15,0,2.5,0.18,0.5,380,0,0,0,0,0,0,0,0,0,0
+DEV002,Panel,Ambattur,Block-B,2023-01-20,0,2.5,0.18,0.5,420,0,0,0,0,0,0,0,0,0,0
+DEV003,Inverter,Ambattur,Inverter Room-1,2023-02-01,0,0,0,0,0,25,60,42,18.5,0,0,0,0,0,0
+DEV004,WeatherStation,Ambattur,Met Tower,2023-02-10,0,0,0,0,0,0,0,0,0,850,32,4.5,0,0,0
+DEV005,Panel,Coimbatore,Ground Array-1,2023-03-01,0,2.5,0.19,0.45,410,0,0,0,0,0,0,0,0,0,0
+DEV006,Panel,Coimbatore,Ground Array-2,2023-03-05,0,2.5,0.19,0.45,395,0,0,0,0,0,0,0,0,0,0
+DEV007,Inverter,Coimbatore,Inverter House,2023-03-10,0,0,0,0,0,30,55,38,22,0,0,0,0,0,0
+DEV008,WeatherStation,Coimbatore,Sensor Tower,2023-03-15,0,0,0,0,0,0,0,0,0,920,29,3.2,0,0,0
+DEV009,GridTieMeter,Coimbatore,Grid Connection Point,2023-04-15,0,0,0,0,0,0,0,0,0,0,0,0,228,230,100
+DEV010,Panel,Madurai,Rooftop-North,2023-05-01,0,2.5,0.17,0.6,350,0,0,0,0,0,0,0,0,0,0
+DEV011,Inverter,Madurai,Central Inverter,2023-05-10,0,0,0,0,0,20,65,45,15,0,0,0,0,0,0
+DEV012,GridTieMeter,Madurai,Substation,2023-05-20,0,0,0,0,0,0,0,0,0,0,0,0,232,230,80
+DEV013,Inverter,Mumbai,Roof,2026-12-12,2,0,0,0,0,450,45,56,480,0,0,0,0,0,0
