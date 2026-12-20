@@ -236,6 +236,142 @@ struct RedirectInput {
     ~RedirectInput() { std::cin.rdbuf(original); }
 };
 
+struct RedirectOutput {
+    std::ostringstream stream;
+    std::streambuf* original = std::cout.rdbuf(stream.rdbuf());
+    std::ios::fmtflags flags = std::cout.flags();
+    std::streamsize precision = std::cout.precision();
+
+    ~RedirectOutput() {
+        std::cout.rdbuf(original);
+        std::cout.flags(flags);
+        std::cout.precision(precision);
+    }
+};
+
+void testManagerFaults() {
+    const std::string path = uniquePath() + ".csv";
+    SolarFarmManager manager;
+    SolarPanel panel("P", "West", "Roof", "2024-03-01", 0, 0.6, 0.07, 0, 25.2);
+    GridTieMeter meter("G", "West", "Gate", "2024-03-01", 0, 100, 110.11, 100.1);
+    CHECK(!panel.detectFault());
+    CHECK(FileManager::saveToCSV({{"P", &panel}, {"G", &meter}}, path));
+    CHECK(manager.loadData(path));
+    {
+        RedirectOutput out;
+        manager.generateAnalytics();
+        CHECK(out.stream.str().find("Panels under 60% efficiency: 0\n") != std::string::npos);
+        manager.predictiveMaintenance();
+        CHECK(out.stream.str().find("No new faults detected.") != std::string::npos);
+    }
+    panel.setCurrentOutput(25.1);
+    CHECK(panel.detectFault());
+    meter.setGridVoltage(110.12);
+    CHECK(FileManager::saveToCSV({{"P", &panel}, {"G", &meter}}, path));
+    CHECK(manager.loadData(path));
+    {
+        RedirectOutput out;
+        manager.generateAnalytics();
+        CHECK(out.stream.str().find("Panels under 60% efficiency: 1\n") != std::string::npos);
+        manager.predictiveMaintenance();
+        CHECK(out.stream.str().find("Reason: Low efficiency: 59.") != std::string::npos);
+        CHECK(out.stream.str().find("Reason: Voltage deviation: 10.") != std::string::npos);
+    }
+    panel.setCurrentOutput(-1);
+    CHECK(FileManager::saveToCSV({{"P", &panel}}, path));
+    CHECK(manager.loadData(path));
+    RedirectOutput out;
+    manager.predictiveMaintenance();
+    CHECK(out.stream.str().find("Reason: Negative output") != std::string::npos);
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
+void testManagerTickets() {
+    const std::string path = uniquePath() + ".csv";
+    Devices d;
+    d.inverter.setCurrentTemp(70);
+    CHECK(FileManager::saveToCSV({{"I", &d.inverter}, {"P", &d.panel}}, path));
+    SolarFarmManager manager;
+    CHECK(manager.loadData(path));
+    manager.predictiveMaintenance();
+    std::string tickets;
+    {
+        RedirectOutput out;
+        manager.displayMaintenanceTickets();
+        tickets = out.stream.str();
+        CHECK(tickets.find("Priority: 2 | Device: I | Overheating:") != std::string::npos);
+        CHECK(tickets.find("Priority:") == tickets.rfind("Priority:"));
+    }
+    CHECK(manager.saveData(path));
+    std::ifstream saved(path);
+    std::string header, inverter, panel;
+    std::getline(saved, header);
+    std::getline(saved, inverter);
+    std::getline(saved, panel);
+    CHECK(inverter.find("I,Inverter,West,Shed,2024-03-01,1,") == 0);
+    CHECK(panel.find("P,Panel,West,Roof,2024-02-29,0,") == 0);
+    saved.close();
+    {
+        RedirectOutput out;
+        manager.predictiveMaintenance();
+        CHECK(out.stream.str().find("No new faults detected.") != std::string::npos);
+    }
+    RedirectOutput out;
+    manager.displayMaintenanceTickets();
+    CHECK(out.stream.str() == tickets);
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
+void testFixedDates() {
+    CHECK(Utils::isValidDate("2026-06-15", 2026, 6, 15));
+    CHECK(!Utils::isValidDate("2026-06-16", 2026, 6, 15));
+    CHECK(!Utils::isValidDate("2026-07-01", 2026, 6, 15));
+    CHECK(Utils::isValidDate("2026-05-31", 2026, 6, 15));
+    CHECK(Utils::isValidDate("2025-12-31", 2026, 6, 15));
+    CHECK(!Utils::isValidDate("2027-01-01", 2026, 6, 15));
+    CHECK(!Utils::isValidDate("202a-01-01", 2026, 6, 15));
+    CHECK(!Utils::isValidDate("2024-1x-01", 2026, 6, 15));
+    CHECK(!Utils::isValidDate("2024-01-1x", 2026, 6, 15));
+}
+
+std::string consoleReport(const SolarFarmManager& manager) {
+    RedirectInput input("1\n");
+    RedirectOutput output;
+    manager.generateReports();
+    return output.stream.str();
+}
+
+void testReloadHistory() {
+    const std::string path = uniquePath() + ".csv";
+    const std::string next = uniquePath() + "_next.csv";
+    Devices d;
+    CHECK(FileManager::saveToCSV({{"I", &d.inverter}, {"P", &d.panel}}, path));
+    CHECK(FileManager::saveToCSV({{"P", &d.panel}}, next));
+    SolarFarmManager manager;
+    CHECK(manager.loadData(path));
+    {
+        RedirectInput input("I\ncurrentTemp\n70\nP\ncurrentOutput\n15\n");
+        manager.ingestSensorReading();
+        manager.ingestSensorReading();
+    }
+    manager.predictiveMaintenance();
+    const std::string before = consoleReport(manager);
+    CHECK(before.find(" | I | currentTemp = 70.00") != std::string::npos);
+    CHECK(before.find("[2] I - Overheating") != std::string::npos);
+    CHECK(before.find(" | P | currentOutput = 15.00") != std::string::npos);
+    CHECK(before.find("[1] P - Low efficiency") != std::string::npos);
+    CHECK(!manager.loadData(path + ".missing"));
+    CHECK(consoleReport(manager) == before);
+    CHECK(manager.loadData(next));
+    const std::string after = consoleReport(manager);
+    CHECK(after.find(" | I | ") == std::string::npos);
+    CHECK(after.find("[2] I - ") == std::string::npos);
+    CHECK(after.find(" | P | currentOutput = 15.00") != std::string::npos);
+    CHECK(after.find("[1] P - Low efficiency") != std::string::npos);
+    CHECK(std::remove(path.c_str()) == 0);
+    CHECK(std::remove(next.c_str()) == 0);
+}
+
 template<typename F>
 bool throwsInputClosed(F read) {
     RedirectInput input("");
@@ -425,6 +561,10 @@ int main() {
     testRounding();
     testInput();
     testDeviceInput();
+    testManagerFaults();
+    testManagerTickets();
+    testFixedDates();
+    testReloadHistory();
     std::cout << passed << " passed, " << failed << " failed\n";
     return failed != 0;
 }

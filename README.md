@@ -4,21 +4,21 @@
 
 ## Overview
 
-**Solarvita** is a complete console-based **C++17** Solar Farm Management System designed to monitor, manage, and optimize solar power generation. This project simulates real-world solar farm operations using object-oriented programming principles.
+**Solarvita** is a **C++17** console application for managing solar farm devices, recording readings, and checking for faults.
 
 ### Key Features
 
-- Real-time Monitoring – Track solar panel performance, inverter efficiency, and weather conditions
-- Data Management – Read/Write operational data using CSV files with 20-column format
-- Power Calculation – Calculate energy output based on irradiance, temperature, and device specifications
+- Sensor Readings – Enter readings manually through the console
+- Data Management – Save and load device settings, status, and current readings in a 20-column CSV file
+- Performance Metrics – Calculate panel live efficiency from current output versus rated maximum, inverter output as a fraction of capacity, and grid voltage deviation from rated voltage
 - Device Management – Monitor solar panels, inverters, grid-tie meters, and weather stations
-- Predictive Maintenance – Auto-detect faults and generate prioritized maintenance tickets
+- Predictive Maintenance – Run fault rules on current values to create prioritized maintenance tickets
 - Analytics Dashboard – Device summary, performance metrics, and under-performance detection
-- Object-Oriented Design – Clean, modular, and extensible architecture
+- Object-Oriented Design – One class per device type with a shared abstract base class
 
 ### Supported Farms
 
-The system supports multiple farms across different cities. Users can add new farms and devices dynamically through the application.
+The included `devices.csv` lists devices across four farms.
 
 | Farm (City) | Panels | Inverters | Weather Stations | Grid-Tie Meters | Total |
 |-------------|--------|-----------|------------------|-----------------|-------|
@@ -28,7 +28,7 @@ The system supports multiple farms across different cities. Users can add new fa
 | Mumbai | 0 | 1 | 0 | 0 | 1 |
 | **Total** | **5** | **4** | **2** | **2** | **13** |
 
-> **Note:** Users can add new farms and devices using the "Add new device" option in the application.
+> **Note:** To add a farm, enter a new farm name when using "Add new device".
 
 ---
 
@@ -46,7 +46,9 @@ Solarvita/
 ├── SensorReading.cpp/h      # Sensor data handling
 ├── FileManager.cpp/h        # CSV file I/O operations
 ├── Utils.cpp/h              # Utility functions & input validation
-├── devices.csv              # Device configuration data (20 columns)
+├── devices.csv              # Device settings, status, and current readings (20 columns)
+├── tests/test_solarvita.cpp # Regression tests
+├── .gitignore               # Git ignore rules
 └── README.md                # Project documentation
 ```
 
@@ -56,8 +58,7 @@ Solarvita/
 
 ### Prerequisites
 
-- Compiler: C++17 compatible (g++ 7+, MSVC 2019+, or MinGW)
-- OS: Windows (can be adapted for Linux/macOS)
+- Verified compilers and operating systems – MinGW g++ 6.3 on Windows and g++ 13 on Linux
 
 ### Installation & Setup
 
@@ -116,19 +117,20 @@ On Windows, run `.\tests\test_solarvita.exe` instead.
 | Option | Description |
 |--------|-------------|
 | 1. Manage Devices | List, search, filter, update status, add new devices |
-| 2. Ingest Sensor Reading | Record real-time sensor data for any device |
+| 2. Ingest Sensor Reading | Enter a reading for a device manually |
 | 3. Generate Analytics | View dashboard with performance metrics |
-| 4. Predictive Maintenance | Auto-detect faults and create maintenance tickets |
-| 5. Generate Reports | Console reports or CSV export |
-| 6. Save / Load CSV | Persist data to/from CSV files |
+| 4. Predictive Maintenance | Check current readings and create tickets for new faults |
+| 5. Generate Reports | View the console report or export device data to CSV |
+| 6. Save / Load CSV | Save or load device data |
 | 0. Exit | Exit the application |
 
 ### Sample Output
 
-When you run the program, this is what you'll see:
+Startup with the included `devices.csv`
 
 ```
 Welcome to Solarvita : Solar Farm Management System
+Loaded 13 devices from devices.csv
 
 ========== Solarvita : Solar Farm Management System ==========
 1. Manage Devices
@@ -147,8 +149,8 @@ From here, you can:
 - Option 1 – List all devices with formatted tables displaying device details
 - Option 2 – Ingest sensor readings for any device
 - Option 3 – View analytics dashboard with device summary, performance metrics, and farm breakdown
-- Option 4 – Run predictive maintenance to auto-detect faults and create tickets
-- Option 5 – Generate reports (console or CSV export)
+- Option 4 – Check devices that are not already marked faulty and create tickets for detected faults
+- Option 5 – View the dashboard, tickets, and last 10 readings in the console or export device data to CSV
 - Option 6 – Save or load data from CSV files. At startup, Solarvita loads `devices.csv` or keeps the built-in defaults if the file is missing or fails to load. After adding a device, use **Save / Load CSV** to save it to `devices.csv` for the next session.
 - Option 0 – Exit the application
 
@@ -156,7 +158,7 @@ From here, you can:
 
 ## CSV Format
 
-The system uses a **20-column CSV format** compatible with Excel:
+Device files use a **20-column CSV format**. The header occupies one line, shown wrapped below.
 
 ```
 deviceId,deviceType,farm,location,installDate,status,
@@ -205,7 +207,7 @@ SolarDevice (Abstract Base)
 | Class | Responsibility |
 |-------|---------------|
 | SolarDevice | Abstract base with pure virtual functions for efficiency, fault detection, display, and CSV serialization |
-| SolarPanel | Panel area, rated efficiency, degradation, current output calculations |
+| SolarPanel | Stores area, rated efficiency, degradation, and current output and calculates live efficiency |
 | Inverter | Capacity, temperature threshold, current temperature, output power |
 | WeatherStation | Irradiance, temperature, wind speed monitoring |
 | GridTieMeter | Capacity, grid voltage, rated voltage monitoring |
@@ -214,15 +216,13 @@ SolarDevice (Abstract Base)
 | FileManager | CSV save/load with exact 20-column format |
 | Utils | Input validation, date validation, status string conversion |
 
-### SOLID Principles Implemented
+### Design Overview
 
-| Principle | How it's Applied |
+| Component | How it works |
 |-----------|------------------|
-| Single Responsibility | Each class has one clear purpose (FileManager handles files, Utils handles validation, each device type handles its own logic) |
-| Open/Closed | Base class SolarDevice is open for extension (adding new device types) but closed for modification |
-| Liskov Substitution | All derived classes (SolarPanel, Inverter, etc.) can be used interchangeably wherever SolarDevice is expected |
-| Interface Segregation | Pure virtual functions in SolarDevice are specific and focused (no bloated interfaces) |
-| Dependency Inversion | High-level SolarFarmManager depends on abstractions (SolarDevice), not concrete implementations |
+| Device interface | Each device class implements the virtual methods of `SolarDevice` |
+| Farm manager | `SolarFarmManager` creates concrete devices, uses type-specific casts for readings, and manages reports and tickets |
+| Helpers | `FileManager` handles CSV files and `Utils` provides input and date validation |
 
 ---
 
@@ -235,13 +235,15 @@ SolarDevice (Abstract Base)
 | WeatherStation | Irradiance < 0 OR temperature > 75°C OR wind speed > 25 m/s |
 | GridTieMeter | Voltage deviation > 10% from rated voltage |
 
+Values exactly on a boundary do not trigger that fault.
+
 ---
 
 ## Future Improvements
 
 - [ ] Add GUI interface using Qt
 - [ ] Implement database support (SQLite)
-- [ ] Support for Linux and macOS
+- [ ] Test on macOS
 
 ---
 

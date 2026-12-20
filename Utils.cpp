@@ -6,6 +6,14 @@
 namespace Utils {
 
 bool isValidDate(const std::string& date) {
+    const std::time_t now = std::time(nullptr);
+    if (now == std::time_t(-1)) return false;
+    const std::tm* today = std::localtime(&now);
+    if (!today) return false;
+    return isValidDate(date, today->tm_year + 1900, today->tm_mon + 1, today->tm_mday);
+}
+
+bool isValidDate(const std::string& date, int todayYear, int todayMonth, int todayDay) {
     if (date.length() != 10) return false;
     if (date[4] != '-' || date[7] != '-') return false;
     
@@ -28,13 +36,9 @@ bool isValidDate(const std::string& date) {
     }
     if (day < 1 || day > maxDay) return false;
 
-    const std::time_t now = std::time(nullptr);
-    if (now == std::time_t(-1)) return false;
-    const std::tm* today = std::localtime(&now);
-    if (!today) return false;
-    if (year != today->tm_year + 1900) return year < today->tm_year + 1900;
-    if (month != today->tm_mon + 1) return month < today->tm_mon + 1;
-    return day <= today->tm_mday;
+    if (year != todayYear) return year < todayYear;
+    if (month != todayMonth) return month < todayMonth;
+    return day <= todayDay;
 }
 
 std::string readNonEmptyLine(const std::string& prompt) {

@@ -55,12 +55,12 @@ std::string SolarFarmManager::getFaultDescription(const SolarDevice* device) con
     std::string type = device->getDeviceType();
     if (type == "Panel") {
         const SolarPanel* panel = static_cast<const SolarPanel*>(device);
-        double liveEff = panel->calculateEfficiency() * 100.0;
-        if (liveEff < 60.0) {
-            return "Low efficiency: " + std::to_string(liveEff) + "%";
-        }
         if (panel->getCurrentOutput() < 0) {
             return "Negative output: " + std::to_string(panel->getCurrentOutput()) + "W";
+        }
+        const double liveEff = panel->calculateEfficiency();
+        if (liveEff < 0.60 - Utils::faultTolerance) {
+            return "Low efficiency: " + std::to_string(liveEff * 100.0) + "%";
         }
     }
     else if (type == "Inverter") {
@@ -85,9 +85,9 @@ std::string SolarFarmManager::getFaultDescription(const SolarDevice* device) con
     else if (type == "GridTieMeter") {
         const GridTieMeter* gtm = static_cast<const GridTieMeter*>(device);
         double diff = std::fabs(gtm->getGridVoltage() - gtm->getRatedVoltage());
-        double pct = (diff / gtm->getRatedVoltage()) * 100.0;
-        if (pct > 10.0) {
-            return "Voltage deviation: " + std::to_string(pct) + "%";
+        const double deviation = diff / gtm->getRatedVoltage();
+        if (deviation > 0.10 + Utils::faultTolerance) {
+            return "Voltage deviation: " + std::to_string(deviation * 100.0) + "%";
         }
     }
     return "Unknown fault";
@@ -443,7 +443,7 @@ void SolarFarmManager::generateAnalytics() const {
             panelCount++;
             const SolarPanel* panel = static_cast<const SolarPanel*>(device);
             totalPanelOutput += panel->getCurrentOutput();
-            if (panel->calculateEfficiency() < 0.60) panelUnderperf++;
+            if (panel->calculateEfficiency() < 0.60 - Utils::faultTolerance) panelUnderperf++;
         }
         else if (type == "Inverter") {
             inverterCount++;
@@ -566,7 +566,20 @@ bool SolarFarmManager::loadData(const std::string& filename) {
     } batch;
 
     if (!FileManager::loadFromCSV(batch.entries, filename)) return false;
+
+    std::deque<SensorReading> keptReadings;
+    for (const auto& reading : readingLog) {
+        if (batch.entries.count(reading.getDeviceId())) keptReadings.push_back(reading);
+    }
+    std::priority_queue<MaintenanceTicket> keptTickets;
+    auto pending = maintenanceTickets;
+    while (!pending.empty()) {
+        if (batch.entries.count(pending.top().deviceId)) keptTickets.push(pending.top());
+        pending.pop();
+    }
     devices.swap(batch.entries);
+    readingLog.swap(keptReadings);
+    maintenanceTickets.swap(keptTickets);
     return true;
 }
 

@@ -27,6 +27,7 @@ namespace Utils {
     constexpr double faultTolerance = 1e-9;
 
     bool isValidDate(const std::string& date);
+    bool isValidDate(const std::string& date, int todayYear, int todayMonth, int todayDay);
     std::string readNonEmptyLine(const std::string& prompt);
     int readIntInRange(const std::string& prompt, int minVal, int maxVal);
     double readNonNegativeDouble(const std::string& prompt);
