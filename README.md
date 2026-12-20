@@ -149,7 +149,7 @@ From here, you can:
 - Option 1 – List all devices with formatted tables displaying device details
 - Option 2 – Ingest sensor readings for any device
 - Option 3 – View analytics dashboard with device summary, performance metrics, and farm breakdown
-- Option 4 – Check devices that are not already marked faulty and create tickets for detected faults
+- Option 4 – Check devices that are not already marked faulty and create a ticket for each detected fault unless the device already has one
 - Option 5 – View the dashboard, tickets, and last 10 readings in the console or export device data to CSV
 - Option 6 – Save or load data from CSV files. At startup, Solarvita loads `devices.csv` or keeps the built-in defaults if the file is missing or fails to load. After adding a device, use **Save / Load CSV** to save it to `devices.csv` for the next session.
 - Option 0 – Exit the application

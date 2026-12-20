@@ -24,8 +24,10 @@ namespace Utils {
     constexpr Range capacityKW{1, 500};
     constexpr Range tempThreshold{30, 90};
     constexpr Range ratedVoltage{100, 500};
-    constexpr double faultTolerance = 1e-9;
+    constexpr double faultTolerance = 1e-12;
 
+    bool isCsvSafeText(const std::string& text);
+    bool parseFiniteNumber(const std::string& text, double& value);
     std::string formatDouble(double value);
     bool isValidDate(const std::string& date);
     bool isValidDate(const std::string& date, int todayYear, int todayMonth, int todayDay);

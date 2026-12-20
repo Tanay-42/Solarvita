@@ -95,8 +95,12 @@ void testFaults() {
     CHECK(meterFault(253.01));
 }
 
+std::string uniquePath() {
+    return "tests/tmp_" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count());
+}
+
 void testCsv() {
-    const std::string path = "tests/tmp_devices.csv";
+    const std::string path = uniquePath() + ".csv";
     const bool available = !std::ifstream(path);
     CHECK(available);
     if (!available) return;
@@ -139,10 +143,6 @@ void testCsv() {
     CHECK(meter && meter->getDeviceId() == "G" && closeTo(meter->getCapacity(), 100)
           && closeTo(meter->getGridVoltage(), 228) && closeTo(meter->getRatedVoltage(), 230));
     for (const auto& entry : loaded) delete entry.second;
-}
-
-std::string uniquePath() {
-    return "tests/tmp_" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count());
 }
 
 void testReplacementAndPrecision() {
@@ -219,6 +219,10 @@ void testStrictCsv() {
     CHECK(loaded.empty());
     CHECK(warnings.str().find("Load cancelled: 17 invalid lines in " + path) != std::string::npos);
     for (const auto& entry : loaded) delete entry.second;
+    std::ofstream(path) << header << '\n'
+        << "W,WeatherStation,West,Tower,2024-03-02,0,0,0,0,0,0,0,0,0,-1e-310,32,4.5,0,0,0\n";
+    SolarFarmManager manager;
+    CHECK(!manager.loadData(path));
     CHECK(std::remove(path.c_str()) == 0);
 }
 
@@ -231,6 +235,11 @@ void testRounding() {
     meter.setGridVoltage(110.12);
     CHECK(panel.detectFault());
     CHECK(meter.detectFault());
+
+    SolarPanel dev001("DEV001", "Ambattur", "Block-A", "2023-01-15", 0, 2.5, 0.18, 0.5, 269.9999999);
+    GridTieMeter dev009("DEV009", "Coimbatore", "Grid Connection Point", "2023-04-15", 0, 100, 253.0000001, 230);
+    CHECK(dev001.detectFault());
+    CHECK(dev009.detectFault());
 }
 
 struct RedirectInput {
@@ -257,6 +266,15 @@ struct RedirectOutput {
 void testManagerFaults() {
     const std::string path = uniquePath() + ".csv";
     SolarFarmManager manager;
+    {
+        const double hot = std::nextafter(60.0, 100.0);
+        manager.applyReading({"DEV003", "currentTemp", hot, ""});
+        RedirectOutput out;
+        manager.predictiveMaintenance();
+        const std::string temperature = Utils::formatDouble(hot);
+        CHECK(temperature != "60" && out.stream.str().find(
+            "Reason: Overheating: " + temperature + "C > 60C\n") != std::string::npos);
+    }
     SolarPanel panel("P", "West", "Roof", "2024-03-01", 0, 0.6, 0.07, 0, 25.2);
     GridTieMeter meter("G", "West", "Gate", "2024-03-01", 0, 100, 110.11, 100.1);
     CHECK(!panel.detectFault());
@@ -282,6 +300,7 @@ void testManagerFaults() {
         CHECK(out.stream.str().find("Reason: Low efficiency: 59.") != std::string::npos);
         CHECK(out.stream.str().find("Reason: Voltage deviation: 10.") != std::string::npos);
     }
+    manager.updateStatus("P", STATUS_ACTIVE);
     panel.setCurrentOutput(-1);
     CHECK(FileManager::saveToCSV({{"P", &panel}}, path));
     CHECK(manager.loadData(path));
@@ -366,6 +385,9 @@ void testTicketResolution() {
     CHECK(oneTicket());
     manager.updateStatus("I", STATUS_MAINT);
     CHECK(oneTicket());
+    manager.predictiveMaintenance();
+    CHECK(oneTicket());
+    CHECK(consoleReport(manager).find("Faulty: 1 | Maintenance: 0") != std::string::npos);
     {
         RedirectOutput output;
         manager.updateStatus("I", STATUS_ACTIVE);
@@ -479,10 +501,42 @@ void testInput() {
     CHECK(Utils::readSignedDouble("") == -5);
 }
 
+void testFiniteNumbers() {
+    double value = 0;
+    for (const char* invalid : {"-1e-310", "-1e-400", "1e400", "nan", "inf", "12abc", "", "12 "})
+        CHECK(!Utils::parseFiniteNumber(invalid, value));
+    CHECK(Utils::parseFiniteNumber("0", value) && value == 0);
+    CHECK(Utils::parseFiniteNumber("-0", value) && value == 0 && std::signbit(value));
+    CHECK(Utils::parseFiniteNumber("0.0", value) && value == 0);
+    CHECK(Utils::parseFiniteNumber("0e5", value) && value == 0);
+    CHECK(Utils::parseFiniteNumber("-5", value) && value == -5);
+    CHECK(Utils::parseFiniteNumber("60.00001", value) && value == 60.00001);
+    CHECK(Utils::parseFiniteNumber(" 12", value) && value == 12);
+    {
+        RedirectInput input("-1e-400\n-5\n");
+        CHECK(Utils::readSignedDouble("") == -5);
+    }
+    {
+        RedirectInput input("1e-400\n5\n");
+        CHECK(Utils::readNonNegativeDouble("") == 5);
+    }
+    SolarFarmManager manager;
+    RedirectInput input("W\n3\nWest\nTower\n2024-03-01\n0\n1e-400\nb\n");
+    RedirectOutput output;
+    manager.addNewDevice();
+    CHECK(output.stream.str().find("Invalid value. Enter a number between 0 and 1500.") != std::string::npos);
+}
+
 void testDeviceInput() {
     SolarFarmManager manager;
     const auto count = manager.getDeviceCount();
     const std::string path = uniquePath() + ".csv";
+    {
+        RedirectInput input("Bad\rID\nb\n");
+        RedirectOutput output;
+        manager.addNewDevice();
+        CHECK(output.stream.str().find("Select Device Type") == std::string::npos);
+    }
     try {
         RedirectInput input(
             "Skip\n1\nWest\nRoof\n2024-03-01\n0\n2\n0.2\nb\n"
@@ -583,6 +637,12 @@ void testAtomicLoad() {
     const auto count = manager.getDeviceCount();
     CHECK(manager.saveData(snapshot));
     const std::string before = fileContents(snapshot);
+    std::string quoted = before;
+    quoted.insert(quoted.find("Ambattur") + 3, "\"");
+    std::ofstream(path, std::ios::binary) << quoted;
+    CHECK(!manager.loadData(path));
+    CHECK(manager.saveData(snapshot));
+    CHECK(fileContents(snapshot) == before);
     Devices d;
     for (bool mixed : {false, true}) {
         std::map<std::string, SolarDevice*> rows;
@@ -606,6 +666,13 @@ void testAtomicLoad() {
 
 void testSafeSave() {
     const std::string path = uniquePath() + ".csv";
+    CHECK(!FileManager::saveToCSV({{"I", nullptr}}, path));
+    CHECK(!std::ifstream(path));
+    bool noTemps = !std::ifstream(path + ".tmp");
+    for (int i = 1; i < 100; ++i) {
+        if (std::ifstream(path + ".tmp" + std::to_string(i))) noTemps = false;
+    }
+    CHECK(noTemps);
     std::ofstream(path) << "old";
     std::ofstream(path + ".tmp") << "unrelated";
     std::ofstream(path + ".bak") << "keep";
@@ -691,17 +758,24 @@ void testInstallDates() {
     CHECK(!Utils::isValidDate("0000-01-01"));
 
     const std::time_t now = std::time(nullptr);
-    const std::time_t tomorrow = now + 24 * 60 * 60;
+    const std::tm today = *std::localtime(&now);
+    std::tm tomorrow = today;
+    ++tomorrow.tm_mday;
+    tomorrow.tm_isdst = -1;
+    std::mktime(&tomorrow);
     char todayDate[11] = {};
     char tomorrowDate[11] = {};
-    std::strftime(todayDate, sizeof todayDate, "%Y-%m-%d", std::localtime(&now));
-    std::strftime(tomorrowDate, sizeof tomorrowDate, "%Y-%m-%d", std::localtime(&tomorrow));
+    std::strftime(todayDate, sizeof todayDate, "%Y-%m-%d", &today);
+    std::strftime(tomorrowDate, sizeof tomorrowDate, "%Y-%m-%d", &tomorrow);
     CHECK(Utils::isValidDate(todayDate));
     CHECK(!Utils::isValidDate(tomorrowDate));
     CHECK(!Utils::isValidDate("2999-01-01"));
 }
 
 void testUtils() {
+    for (char c : {',', '"', '\r', '\n'})
+        CHECK(!Utils::isCsvSafeText(std::string(1, c)));
+    CHECK(Utils::isCsvSafeText("Block-A"));
     CHECK(Utils::isValidDate("2024-02-29"));
     CHECK(!Utils::isValidDate("2024/02/29"));
     CHECK(!Utils::isValidDate("2024-13-01"));
@@ -728,6 +802,7 @@ int main() {
     testStrictCsv();
     testRounding();
     testInput();
+    testFiniteNumbers();
     testDeviceInput();
     testManagerFaults();
     testManagerTickets();

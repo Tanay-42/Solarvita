@@ -2,15 +2,37 @@
 #include <ctime>
 #include <cctype>
 #include <cmath>
+#include <cerrno>
+#include <cstdlib>
 
 namespace Utils {
+
+bool isCsvSafeText(const std::string& text) {
+    return text.find_first_of(",\"\r\n") == std::string::npos;
+}
+
+bool parseFiniteNumber(const std::string& text, double& value) {
+    const char* start = text.c_str();
+    char* end;
+    errno = 0;
+    const double result = std::strtod(start, &end);
+    if (end == start || end != start + text.size() || errno == ERANGE ||
+        !std::isfinite(result) || std::fpclassify(result) == FP_SUBNORMAL)
+        return false;
+
+    // Some runtimes underflow to zero without setting ERANGE.
+    if (result == 0 && text.find_first_of("123456789") < text.find_first_of("eE"))
+        return false;
+
+    value = result;
+    return true;
+}
 
 std::string formatDouble(double value) {
     std::ostringstream output;
     output << std::setprecision(15) << value;
-    std::istringstream input(output.str());
     double parsed;
-    if (input >> parsed && parsed == value) return output.str();
+    if (parseFiniteNumber(output.str(), parsed) && parsed == value) return output.str();
     output.str("");
     output << std::setprecision(17) << value;
     return output.str();
@@ -96,8 +118,7 @@ double readNonNegativeDouble(const std::string& prompt) {
             std::cout << "Input cannot be empty. Please enter a non-negative number.\n";
             continue;
         }
-        std::stringstream ss(input);
-        if (ss >> value && ss.eof()) {
+        if (parseFiniteNumber(input, value)) {
             if (value >= 0) {
                 return value;
             }
@@ -110,9 +131,8 @@ double readNonNegativeDouble(const std::string& prompt) {
 
 double readSignedDouble(const std::string& prompt) {
     while (true) {
-        std::istringstream input(readNonEmptyLine(prompt));
         double value;
-        if (input >> value && input.eof() && std::isfinite(value)) return value;
+        if (parseFiniteNumber(readNonEmptyLine(prompt), value)) return value;
         std::cout << "Invalid number. Please enter a finite number.\n";
     }
 }

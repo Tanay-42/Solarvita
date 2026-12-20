@@ -8,7 +8,6 @@
 #include <sstream>
 #include <iostream>
 #include <cerrno>
-#include <cmath>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -29,9 +28,8 @@ constexpr char csvHeader[] =
     "gridVoltage,ratedVoltage,capacity";
 
 double parseNumber(const std::string& token) {
-    std::size_t pos;
-    double value = std::stod(token, &pos);
-    if (pos != token.size() || !std::isfinite(value))
+    double value;
+    if (!Utils::parseFiniteNumber(token, value))
         throw std::invalid_argument("invalid number");
     return value;
 }
@@ -45,9 +43,13 @@ double parseConfig(const std::string& token, Utils::Range range) {
 
 bool FileManager::saveToCSV(const std::map<std::string, SolarDevice*>& devices, const std::string& filename) {
     for (const auto& entry : devices) {
+        if (!entry.second) {
+            std::cerr << "Error: Null device for ID " << entry.first << "\n";
+            return false;
+        }
         const SolarDevice& device = *entry.second;
         auto valid = [&](const char* field, const std::string& value) {
-            if (value.find_first_of(",\"\r\n") == std::string::npos) return true;
+            if (Utils::isCsvSafeText(value)) return true;
             std::cerr << "Error: Invalid CSV text in " << field << " for device " << entry.first << "\n";
             return false;
         };
@@ -148,10 +150,10 @@ bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, cons
         return false;
     }
 
-    int lineNumber = 1;
+    long long lineNumber = 1;
     std::map<std::string, SolarDevice*> parsed;
     std::vector<std::unique_ptr<SolarDevice>> owners;
-    int skippedCount = 0;
+    long long skippedCount = 0;
     
     while (std::getline(file, line)) {
         lineNumber++;
@@ -178,6 +180,9 @@ bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, cons
             std::string location = tokens[3];
             std::string installDate = tokens[4];
             if (deviceId.empty()) throw std::invalid_argument("empty device ID");
+            if (!Utils::isCsvSafeText(deviceId) || !Utils::isCsvSafeText(farm) ||
+                !Utils::isCsvSafeText(location) || !Utils::isCsvSafeText(installDate))
+                throw std::invalid_argument("invalid CSV text");
             std::size_t pos;
             int status = std::stoi(tokens[5], &pos);
             if (pos != tokens[5].size() || status < 0 || status > 2)

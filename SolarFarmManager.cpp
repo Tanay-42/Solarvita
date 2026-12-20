@@ -11,6 +11,7 @@
 #include <limits>
 #include <cmath>
 #include <memory>
+#include <set>
 
 SolarFarmManager::SolarFarmManager() {
     initializeDefaultDevices();
@@ -61,30 +62,30 @@ std::string SolarFarmManager::getFaultDescription(const SolarDevice* device) con
     if (type == "Panel") {
         const SolarPanel* panel = static_cast<const SolarPanel*>(device);
         if (panel->getCurrentOutput() < 0) {
-            return "Negative output: " + std::to_string(panel->getCurrentOutput()) + "W";
+            return "Negative output: " + Utils::formatDouble(panel->getCurrentOutput()) + "W";
         }
         const double liveEff = panel->calculateEfficiency();
         if (liveEff < 0.60 - Utils::faultTolerance) {
-            return "Low efficiency: " + std::to_string(liveEff * 100.0) + "%";
+            return "Low efficiency: " + Utils::formatDouble(liveEff * 100.0) + "%";
         }
     }
     else if (type == "Inverter") {
         const Inverter* inv = static_cast<const Inverter*>(device);
         if (inv->getCurrentTemp() > inv->getTempThreshold()) {
-            return "Overheating: " + std::to_string(inv->getCurrentTemp()) + "C > " + 
-                   std::to_string(inv->getTempThreshold()) + "C";
+            return "Overheating: " + Utils::formatDouble(inv->getCurrentTemp()) + "C > " +
+                   Utils::formatDouble(inv->getTempThreshold()) + "C";
         }
     }
     else if (type == "WeatherStation") {
         const WeatherStation* ws = static_cast<const WeatherStation*>(device);
         if (ws->getIrradiance() < 0) {
-            return "Negative irradiance: " + std::to_string(ws->getIrradiance());
+            return "Negative irradiance: " + Utils::formatDouble(ws->getIrradiance());
         }
         if (ws->getTemperature() > 75.0) {
-            return "High temperature: " + std::to_string(ws->getTemperature()) + "C";
+            return "High temperature: " + Utils::formatDouble(ws->getTemperature()) + "C";
         }
         if (ws->getWindSpeed() > 25.0) {
-            return "High wind speed: " + std::to_string(ws->getWindSpeed()) + "m/s";
+            return "High wind speed: " + Utils::formatDouble(ws->getWindSpeed()) + "m/s";
         }
     }
     else if (type == "GridTieMeter") {
@@ -92,7 +93,7 @@ std::string SolarFarmManager::getFaultDescription(const SolarDevice* device) con
         double diff = std::fabs(gtm->getGridVoltage() - gtm->getRatedVoltage());
         const double deviation = diff / gtm->getRatedVoltage();
         if (deviation > 0.10 + Utils::faultTolerance) {
-            return "Voltage deviation: " + std::to_string(deviation * 100.0) + "%";
+            return "Voltage deviation: " + Utils::formatDouble(deviation * 100.0) + "%";
         }
     }
     return "Unknown fault";
@@ -188,9 +189,18 @@ bool readDeviceText(const std::string& prompt, std::string& value) {
     while (true) {
         value = Utils::readNonEmptyLine(prompt);
         if (isBack(value)) return false;
-        if (value.find_first_of(",\"") == std::string::npos) return true;
-        std::cout << "Commas and double quotes are not allowed. Please try again.\n";
+        if (Utils::isCsvSafeText(value)) return true;
+        std::cout << "Commas, double quotes and line breaks are not allowed. Please try again.\n";
     }
+}
+
+bool parseDeviceNumber(const std::string& input, int& value) {
+    std::istringstream stream(input);
+    return stream >> value && stream.eof();
+}
+
+bool parseDeviceNumber(const std::string& input, double& value) {
+    return Utils::parseFiniteNumber(input, value);
 }
 
 template<typename T>
@@ -198,8 +208,7 @@ bool readDeviceNumber(const std::string& prompt, Utils::Range range, T& value) {
     while (true) {
         std::string input = Utils::readNonEmptyLine(prompt);
         if (isBack(input)) return false;
-        std::istringstream stream(input);
-        if (stream >> value && stream.eof() && range.contains(value)) return true;
+        if (parseDeviceNumber(input, value) && range.contains(value)) return true;
         std::cout << "Invalid value. Enter a number between " << range.min
                   << " and " << range.max << ".\n";
     }
@@ -502,13 +511,24 @@ void SolarFarmManager::generateAnalytics() const {
 
 void SolarFarmManager::predictiveMaintenance() {
     std::cout << "\n=== PREDICTIVE MAINTENANCE ===\n";
-    
+
+    std::set<std::string> ticketed;
+    auto pending = maintenanceTickets;
+    while (!pending.empty()) {
+        ticketed.insert(pending.top().deviceId);
+        pending.pop();
+    }
+
     int ticketsCreated = 0;
     for (auto& pair : devices) {
         SolarDevice* device = pair.second;
         if (device->getStatus() == STATUS_FAULTY) continue;
         
         if (device->detectFault()) {
+            if (ticketed.count(device->getDeviceId())) {
+                device->setStatus(STATUS_FAULTY);
+                continue;
+            }
             std::string desc = getFaultDescription(device);
             std::string timestamp = Utils::getCurrentTimestamp();
             int priority = (device->getDeviceType() == "Inverter" || device->getDeviceType() == "GridTieMeter") ? 2 : 1;
