@@ -360,7 +360,7 @@ void SolarFarmManager::ingestSensorReading() {
     SolarDevice* device = it->second;
     std::string type = device->getDeviceType();
     std::string param;
-    double value;
+    double value = 0.0;
     std::string timestamp = Utils::getCurrentTimestamp();
     
     if (type == "Panel") {

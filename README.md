@@ -96,6 +96,19 @@ g++ -std=c++17 *.cpp -o solarvita
 
 ---
 
+## Running Tests
+
+From the repository root, build and run the tests with C++17.
+
+```sh
+g++ -std=c++17 -Wall -Wextra -O2 -I. tests/test_solarvita.cpp SolarDevice.cpp SolarPanel.cpp Inverter.cpp WeatherStation.cpp GridTieMeter.cpp SensorReading.cpp FileManager.cpp Utils.cpp SolarFarmManager.cpp -o tests/test_solarvita
+./tests/test_solarvita
+```
+
+On Windows, run `.\tests\test_solarvita.exe` instead.
+
+---
+
 ## Usage Guide
 
 ### Main Menu Options
@@ -228,7 +241,6 @@ SolarDevice (Abstract Base)
 
 - [ ] Add GUI interface using Qt
 - [ ] Implement database support (SQLite)
-- [ ] Add unit tests using Google Test framework
 - [ ] Support for Linux and macOS
 
 ---
