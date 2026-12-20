@@ -1,6 +1,7 @@
 #include "SolarFarmManager.h"
 #include "Utils.h"
 #include <iostream>
+#include <fstream>
 #include <iomanip>
 
 void printMainMenu() {
@@ -39,6 +40,10 @@ int main() {
     
     std::cout << "Welcome to Solarvita : Solar Farm Management System\n";
     
+    if (!std::ifstream("devices.csv") || !manager.loadData("devices.csv")) {
+        std::cout << "Using built-in default devices.\n";
+    }
+
     while (mainChoice != 0) {
         printMainMenu();
         mainChoice = Utils::readIntInRange("Enter choice: ", 0, 6);

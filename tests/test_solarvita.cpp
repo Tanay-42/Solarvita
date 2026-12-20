@@ -13,6 +13,11 @@
 #include <map>
 #include <queue>
 #include <string>
+#include <chrono>
+#include <type_traits>
+
+static_assert(!std::is_copy_constructible<SolarFarmManager>::value, "Manager must not be copied");
+static_assert(!std::is_copy_assignable<SolarFarmManager>::value, "Manager must not be copy assigned");
 
 namespace {
 int passed = 0;
@@ -134,6 +139,74 @@ void testCsv() {
     for (const auto& entry : loaded) delete entry.second;
 }
 
+std::string uniquePath() {
+    return "tests/tmp_" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count());
+}
+
+void testManagerCsv() {
+    const std::string base = uniquePath();
+    const std::string path = base + ".csv";
+    Devices d;
+    CHECK(FileManager::saveToCSV({{"P", &d.panel}}, path));
+    SolarFarmManager manager;
+    CHECK(manager.loadData(path));
+    CHECK(manager.getDeviceCount() == 1);
+    CHECK(!manager.loadData(base + "_missing.csv"));
+    CHECK(manager.getDeviceCount() == 1);
+
+    std::ifstream input(path);
+    std::string header, row;
+    std::getline(input, header);
+    std::getline(input, row);
+    input.close();
+    std::ofstream(path).close();
+    CHECK(!manager.loadData(path));
+    CHECK(manager.getDeviceCount() == 1);
+    std::ofstream(path) << row << '\n';
+    CHECK(!manager.loadData(path));
+    CHECK(manager.getDeviceCount() == 1);
+    std::ofstream(path, std::ios::binary) << header << "\r\n";
+    CHECK(manager.loadData(path));
+    CHECK(manager.getDeviceCount() == 0);
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
+void testDuplicateCsv() {
+    const std::string path = uniquePath() + ".csv";
+    Devices d;
+    CHECK(FileManager::saveToCSV({{"P", &d.panel}, {"I", &d.inverter}}, path));
+    SolarPanel duplicate("P", "West", "Roof", "2024-02-29", STATUS_ACTIVE, 9, 0.2, 0.5, 350);
+    std::ofstream append(path, std::ios::app);
+    duplicate.saveToCSV(append);
+    append.close();
+    std::map<std::string, SolarDevice*> loaded;
+    CHECK(FileManager::loadFromCSV(loaded, path));
+    CHECK(loaded.size() == 2);
+    auto panel = dynamic_cast<SolarPanel*>(loaded["P"]);
+    CHECK(panel && closeTo(panel->getPanelArea(), 2));
+    for (const auto& entry : loaded) delete entry.second;
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
+void testManagerSave() {
+    const std::string base = uniquePath();
+    const std::string missing = base + "/devices.csv";
+    CHECK(!FileManager::saveToCSV({}, missing));
+    CHECK(!std::ifstream(missing + ".tmp"));
+
+    const std::string path = base + ".csv";
+    SolarFarmManager manager;
+    const auto count = manager.getDeviceCount();
+    CHECK(FileManager::saveToCSV({}, path));
+    SolarFarmManager restored;
+    CHECK(restored.loadData(path) && restored.getDeviceCount() == 0);
+    CHECK(manager.saveData(path));
+    CHECK(!std::ifstream(path + ".tmp"));
+    CHECK(restored.loadData(path));
+    CHECK(restored.getDeviceCount() == count);
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
 void testTickets() {
     std::priority_queue<MaintenanceTicket> tickets;
     tickets.emplace("P", "Low output", "10:00", 1);
@@ -182,6 +255,9 @@ void testUtils() {
 int main() {
     testFaults();
     testCsv();
+    testManagerCsv();
+    testDuplicateCsv();
+    testManagerSave();
     testTickets();
     testUtils();
     testInstallDates();

@@ -149,7 +149,7 @@ From here, you can:
 - Option 3 – View analytics dashboard with device summary, performance metrics, and farm breakdown
 - Option 4 – Run predictive maintenance to auto-detect faults and create tickets
 - Option 5 – Generate reports (console or CSV export)
-- Option 6 – Save or load data from CSV files
+- Option 6 – Save or load data from CSV files. At startup, Solarvita loads `devices.csv` or keeps the built-in defaults if the file is missing or fails to load. After adding a device, use **Save / Load CSV** to save it to `devices.csv` for the next session.
 - Option 0 – Exit the application
 
 ---

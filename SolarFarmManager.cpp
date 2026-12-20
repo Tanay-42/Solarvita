@@ -343,7 +343,7 @@ void SolarFarmManager::addNewDevice() {
     if (device) {
         devices[deviceId] = device;
         std::cout << "Device added successfully.\n";
-        FileManager::saveToCSV(devices, "devices.csv");
+        std::cout << "Use Save / Load CSV to save your changes.\n";
     }
 }
 
@@ -592,16 +592,25 @@ void SolarFarmManager::generateReports() const {
     }
 }
 
-void SolarFarmManager::saveData(const std::string& filename) const {
-    FileManager::saveToCSV(devices, filename);
+std::size_t SolarFarmManager::getDeviceCount() const {
+    return devices.size();
 }
 
-void SolarFarmManager::loadData(const std::string& filename) {
-    for (auto& pair : devices) {
-        delete pair.second;
-    }
-    devices.clear();
-    FileManager::loadFromCSV(devices, filename);
+bool SolarFarmManager::saveData(const std::string& filename) const {
+    return FileManager::saveToCSV(devices, filename);
+}
+
+bool SolarFarmManager::loadData(const std::string& filename) {
+    struct DeviceBatch {
+        std::map<std::string, SolarDevice*> entries;
+        ~DeviceBatch() {
+            for (const auto& entry : entries) delete entry.second;
+        }
+    } batch;
+
+    if (!FileManager::loadFromCSV(batch.entries, filename)) return false;
+    devices.swap(batch.entries);
+    return true;
 }
 
 void SolarFarmManager::displayMaintenanceTickets() const {

@@ -1,6 +1,7 @@
 #ifndef SOLARFARMMANAGER_H
 #define SOLARFARMMANAGER_H
 
+#include <cstddef>
 #include <map>
 #include <deque>
 #include <queue>
@@ -37,6 +38,10 @@ private:
 public:
     SolarFarmManager();
     ~SolarFarmManager();
+    SolarFarmManager(const SolarFarmManager&) = delete;
+    SolarFarmManager& operator=(const SolarFarmManager&) = delete;
+
+    std::size_t getDeviceCount() const;
     
     void listAllDevices() const;
     void searchByDeviceId(const std::string& id) const;
@@ -48,8 +53,8 @@ public:
     void generateAnalytics() const;
     void predictiveMaintenance();
     void generateReports() const;
-    void saveData(const std::string& filename) const;
-    void loadData(const std::string& filename);
+    bool saveData(const std::string& filename) const;
+    bool loadData(const std::string& filename);
     void applyReading(const SensorReading& reading);
     void displayMaintenanceTickets() const;
 };
