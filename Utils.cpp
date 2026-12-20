@@ -17,11 +17,23 @@ bool isValidDate(const std::string& date) {
     int month = std::stoi(date.substr(5, 2));
     int day = std::stoi(date.substr(8, 2));
     
-    if (year >= 2027) return false;
+    if (year < 1) return false;
     if (month < 1 || month > 12) return false;
-    if (day < 1 || day > 31) return false;
-    
-    return true;
+
+    constexpr int monthDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int maxDay = monthDays[month - 1];
+    if (month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) {
+        ++maxDay;
+    }
+    if (day < 1 || day > maxDay) return false;
+
+    const std::time_t now = std::time(nullptr);
+    if (now == std::time_t(-1)) return false;
+    const std::tm* today = std::localtime(&now);
+    if (!today) return false;
+    if (year != today->tm_year + 1900) return year < today->tm_year + 1900;
+    if (month != today->tm_mon + 1) return month < today->tm_mon + 1;
+    return day <= today->tm_mday;
 }
 
 std::string readNonEmptyLine(const std::string& prompt) {

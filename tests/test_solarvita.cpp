@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -143,6 +144,29 @@ void testTickets() {
     CHECK(tickets.top().deviceId == "G");
 }
 
+void testInstallDates() {
+    CHECK(Utils::isValidDate("2025-04-30"));
+    CHECK(!Utils::isValidDate("2025-04-31"));
+    CHECK(Utils::isValidDate("2025-01-31"));
+    CHECK(!Utils::isValidDate("2025-02-31"));
+
+    CHECK(Utils::isValidDate("2024-02-29"));
+    CHECK(!Utils::isValidDate("2023-02-29"));
+    CHECK(Utils::isValidDate("2000-02-29"));
+    CHECK(!Utils::isValidDate("1900-02-29"));
+    CHECK(!Utils::isValidDate("0000-01-01"));
+
+    const std::time_t now = std::time(nullptr);
+    const std::time_t tomorrow = now + 24 * 60 * 60;
+    char todayDate[11] = {};
+    char tomorrowDate[11] = {};
+    std::strftime(todayDate, sizeof todayDate, "%Y-%m-%d", std::localtime(&now));
+    std::strftime(tomorrowDate, sizeof tomorrowDate, "%Y-%m-%d", std::localtime(&tomorrow));
+    CHECK(Utils::isValidDate(todayDate));
+    CHECK(!Utils::isValidDate(tomorrowDate));
+    CHECK(!Utils::isValidDate("2999-01-01"));
+}
+
 void testUtils() {
     CHECK(Utils::isValidDate("2024-02-29"));
     CHECK(!Utils::isValidDate("2024/02/29"));
@@ -160,6 +184,7 @@ int main() {
     testCsv();
     testTickets();
     testUtils();
+    testInstallDates();
     std::cout << passed << " passed, " << failed << " failed\n";
     return failed != 0;
 }

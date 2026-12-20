@@ -1,0 +1,6 @@
+*.exe
+*.o
+*.obj
+solarvita
+tests/test_solarvita
+tests/tmp_devices.csv
