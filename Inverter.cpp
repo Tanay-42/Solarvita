@@ -46,6 +46,7 @@ void Inverter::saveToCSV(std::ofstream& file) const {
     file << deviceId << ",Inverter," << farm << "," << location << "," << installDate << ","
          << status << ","
          << "0,0,0,0,"
-         << capacityKW << "," << tempThreshold << "," << currentTemp << "," << currentOutputKW << ","
+         << Utils::formatDouble(capacityKW) << "," << Utils::formatDouble(tempThreshold) << ","
+         << Utils::formatDouble(currentTemp) << "," << Utils::formatDouble(currentOutputKW) << ","
          << "0,0,0,0,0,0\n";
 }

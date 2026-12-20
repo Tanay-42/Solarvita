@@ -51,5 +51,6 @@ void GridTieMeter::saveToCSV(std::ofstream& file) const {
     file << deviceId << ",GridTieMeter," << farm << "," << location << "," << installDate << ","
          << status << ","
          << "0,0,0,0,0,0,0,0,0,0,0,"
-         << gridVoltage << "," << ratedVoltage << "," << capacity << "\n";
+         << Utils::formatDouble(gridVoltage) << "," << Utils::formatDouble(ratedVoltage) << ","
+         << Utils::formatDouble(capacity) << "\n";
 }

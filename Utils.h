@@ -26,6 +26,7 @@ namespace Utils {
     constexpr Range ratedVoltage{100, 500};
     constexpr double faultTolerance = 1e-9;
 
+    std::string formatDouble(double value);
     bool isValidDate(const std::string& date);
     bool isValidDate(const std::string& date, int todayYear, int todayMonth, int todayDay);
     std::string readNonEmptyLine(const std::string& prompt);

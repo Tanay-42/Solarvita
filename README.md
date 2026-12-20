@@ -10,7 +10,7 @@
 
 - Sensor Readings – Enter readings manually through the console
 - Data Management – Save and load device settings, status, and current readings in a 20-column CSV file
-- Performance Metrics – Calculate panel live efficiency from current output versus rated maximum, inverter output as a fraction of capacity, and grid voltage deviation from rated voltage
+- Performance Metrics – Calculate panel live efficiency from current output versus rated maximum, inverter output as a fraction of capacity, and grid voltage deviation from rated voltage. Displayed efficiencies are capped at 100%.
 - Device Management – Monitor solar panels, inverters, grid-tie meters, and weather stations
 - Predictive Maintenance – Run fault rules on current values to create prioritized maintenance tickets
 - Analytics Dashboard – Device summary, performance metrics, and under-performance detection
@@ -157,6 +157,10 @@ From here, you can:
 ---
 
 ## CSV Format
+
+Device status is saved to CSV. Maintenance tickets and the reading log exist only while the program runs and are never saved to CSV.
+
+CSV loading is all-or-nothing. If any line is invalid, nothing is loaded and the current data is kept.
 
 Device files use a **20-column CSV format**. The header occupies one line, shown wrapped below.
 

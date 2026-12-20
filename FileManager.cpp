@@ -9,7 +9,13 @@
 #include <iostream>
 #include <cerrno>
 #include <cmath>
-#include <iomanip>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <stdexcept>
 #include <cstdio>
 #include <memory>
@@ -38,14 +44,50 @@ double parseConfig(const std::string& token, Utils::Range range) {
 }
 
 bool FileManager::saveToCSV(const std::map<std::string, SolarDevice*>& devices, const std::string& filename) {
-    const std::string temp = filename + ".tmp";
-    std::ofstream file(temp);
+    for (const auto& entry : devices) {
+        const SolarDevice& device = *entry.second;
+        auto valid = [&](const char* field, const std::string& value) {
+            if (value.find_first_of(",\"\r\n") == std::string::npos) return true;
+            std::cerr << "Error: Invalid CSV text in " << field << " for device " << entry.first << "\n";
+            return false;
+        };
+        if (!valid("ID", device.getDeviceId()) || !valid("farm", device.getFarm()) ||
+            !valid("location", device.getLocation()) || !valid("install date", device.getInstallDate()))
+            return false;
+    }
+
+    std::string temp;
+    std::ofstream file;
+    for (int i = 0; i < 100; ++i) {
+        temp = filename + ".tmp";
+        if (i) temp += std::to_string(i);
+#ifdef _WIN32
+        HANDLE reservation = CreateFileA(temp.c_str(), GENERIC_WRITE, FILE_SHARE_WRITE,
+                                         nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (reservation == INVALID_HANDLE_VALUE) {
+            if (GetLastError() == ERROR_FILE_EXISTS) continue;
+            break;
+        }
+        file.open(temp);
+        CloseHandle(reservation);
+#else
+        std::FILE* reservation = std::fopen(temp.c_str(), "wx");
+        if (!reservation) {
+            if (errno == EEXIST) continue;
+            break;
+        }
+        file.open(temp);
+        std::fclose(reservation);
+#endif
+        if (!file.is_open()) std::remove(temp.c_str());
+        break;
+    }
     if (!file.is_open()) {
-        std::cerr << "Error: Could not open file for writing: " << temp << "\n";
+        std::cerr << "Error: Could not create a temporary file for " << filename << "\n";
         return false;
     }
 
-    file << csvHeader << '\n' << std::setprecision(15);
+    file << csvHeader << '\n';
     for (const auto& pair : devices) {
         pair.second->saveToCSV(file);
     }
@@ -59,37 +101,16 @@ bool FileManager::saveToCSV(const std::map<std::string, SolarDevice*>& devices, 
     }
 
 #ifdef _WIN32
-    const std::string backup = filename + ".bak";
-    std::FILE* target = std::fopen(filename.c_str(), "rb");
-    const bool exists = target != nullptr;
-    if (!exists && errno != ENOENT) {
-        std::cerr << "Error: Cannot replace " << filename << "\n";
-        std::remove(temp.c_str());
-        return false;
-    }
-    if (exists) {
-        std::fclose(target);
-        if ((std::remove(backup.c_str()) != 0 && errno != ENOENT) ||
-            std::rename(filename.c_str(), backup.c_str()) != 0) {
-            std::cerr << "Error: Could not back up " << filename << " to " << backup << "\n";
-            std::remove(temp.c_str());
-            return false;
-        }
-    }
-#endif
+    if (!MoveFileExA(temp.c_str(), filename.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD error = GetLastError();
+        std::cerr << "Error: Could not replace " << filename << " (Windows error " << error << ")\n";
+#else
     if (std::rename(temp.c_str(), filename.c_str()) != 0) {
         std::cerr << "Error: Could not rename " << temp << " to " << filename << "\n";
-#ifdef _WIN32
-        if (exists && std::rename(backup.c_str(), filename.c_str()) != 0)
-            std::cerr << "Error: Restore failed. Previous data is in " << backup << "\n";
 #endif
         std::remove(temp.c_str());
         return false;
     }
-#ifdef _WIN32
-    if (exists && std::remove(backup.c_str()) != 0)
-        std::cerr << "Warning: Could not remove " << backup << "\n";
-#endif
     std::cout << "Data saved to " << filename << "\n";
     return true;
 }
@@ -106,6 +127,10 @@ std::vector<std::string> FileManager::split(const std::string& str, char delimit
 }
 
 bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, const std::string& filename) {
+    if (!devices.empty()) {
+        std::cerr << "Error: Destination device map must be empty.\n";
+        return false;
+    }
     std::ifstream file(filename, std::ios::binary);
     if (!file.is_open()) {
         std::cerr << "Error: Could not open file for reading: " << filename << "\n";
@@ -124,7 +149,8 @@ bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, cons
     }
 
     int lineNumber = 1;
-    int loadedCount = 0;
+    std::map<std::string, SolarDevice*> parsed;
+    std::vector<std::unique_ptr<SolarDevice>> owners;
     int skippedCount = 0;
     
     while (std::getline(file, line)) {
@@ -141,7 +167,7 @@ bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, cons
         
         try {
             std::string deviceId = tokens[0];
-            if (devices.count(deviceId)) {
+            if (parsed.count(deviceId)) {
                 std::cerr << "Warning: Line " << lineNumber << " has duplicate device ID: "
                           << deviceId << ". Skipping.\n";
                 skippedCount++;
@@ -201,9 +227,8 @@ bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, cons
                 continue;
             }
             
-            devices.emplace(deviceId, device.get());
-            device.release();
-            loadedCount++;
+            owners.push_back(std::move(device));
+            parsed.emplace(deviceId, owners.back().get());
         }
         catch (const std::bad_alloc&) {
             throw;
@@ -219,10 +244,13 @@ bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, cons
         return false;
     }
     file.close();
-    std::cout << "Loaded " << loadedCount << " devices from " << filename;
     if (skippedCount > 0) {
-        std::cout << " (" << skippedCount << " lines skipped)";
+        std::cerr << "Load cancelled: " << skippedCount << " invalid line"
+                  << (skippedCount == 1 ? "" : "s") << " in " << filename << ". No data was changed.\n";
+        return false;
     }
-    std::cout << "\n";
+    devices.swap(parsed);
+    for (auto& owner : owners) owner.release();
+    std::cout << "Loaded " << devices.size() << " devices from " << filename << "\n";
     return true;
 }

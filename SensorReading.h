@@ -7,7 +7,7 @@ class SensorReading {
 private:
     std::string deviceId;
     std::string parameterName;
-    double value;
+    double value = 0.0;
     std::string timestamp;
 
 public:

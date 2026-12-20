@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <limits>
 #include <cmath>
+#include <memory>
 
 SolarFarmManager::SolarFarmManager() {
     initializeDefaultDevices();
@@ -23,32 +24,36 @@ SolarFarmManager::~SolarFarmManager() {
 }
 
 void SolarFarmManager::initializeDefaultDevices() {
-    devices["DEV001"] = new SolarPanel("DEV001", "Ambattur", "Block-A", "2023-01-15", STATUS_ACTIVE,
-                                      2.50, 0.18, 0.50, 380.0);
-    devices["DEV002"] = new SolarPanel("DEV002", "Ambattur", "Block-B", "2023-01-20", STATUS_ACTIVE,
-                                      2.50, 0.18, 0.50, 420.0);
-    devices["DEV003"] = new Inverter("DEV003", "Ambattur", "Inverter Room-1", "2023-02-01", STATUS_ACTIVE,
-                                    25.0, 60.0, 42.0, 18.5);
-    devices["DEV004"] = new WeatherStation("DEV004", "Ambattur", "Met Tower", "2023-02-10", STATUS_ACTIVE,
-                                          850.0, 32.0, 4.5);
-    
-    devices["DEV005"] = new SolarPanel("DEV005", "Coimbatore", "Ground Array-1", "2023-03-01", STATUS_ACTIVE,
-                                      2.50, 0.19, 0.45, 410.0);
-    devices["DEV006"] = new SolarPanel("DEV006", "Coimbatore", "Ground Array-2", "2023-03-05", STATUS_ACTIVE,
-                                      2.50, 0.19, 0.45, 395.0);
-    devices["DEV007"] = new Inverter("DEV007", "Coimbatore", "Inverter House", "2023-03-10", STATUS_ACTIVE,
-                                    30.0, 55.0, 38.0, 22.0);
-    devices["DEV008"] = new WeatherStation("DEV008", "Coimbatore", "Sensor Tower", "2023-03-15", STATUS_ACTIVE,
-                                          920.0, 29.0, 3.2);
-    devices["DEV009"] = new GridTieMeter("DEV009", "Coimbatore", "Grid Connection Point", "2023-04-15", STATUS_ACTIVE,
-                                        100.0, 228.0, 230.0);
-    
-    devices["DEV010"] = new SolarPanel("DEV010", "Madurai", "Rooftop-North", "2023-05-01", STATUS_ACTIVE,
-                                      2.50, 0.17, 0.60, 350.0);
-    devices["DEV011"] = new Inverter("DEV011", "Madurai", "Central Inverter", "2023-05-10", STATUS_ACTIVE,
-                                    20.0, 65.0, 45.0, 15.0);
-    devices["DEV012"] = new GridTieMeter("DEV012", "Madurai", "Substation", "2023-05-20", STATUS_ACTIVE,
-                                        80.0, 232.0, 230.0);
+    std::vector<std::unique_ptr<SolarDevice>> defaults;
+    defaults.push_back(std::make_unique<SolarPanel>("DEV001", "Ambattur", "Block-A", "2023-01-15", STATUS_ACTIVE,
+                                      2.50, 0.18, 0.50, 380.0));
+    defaults.push_back(std::make_unique<SolarPanel>("DEV002", "Ambattur", "Block-B", "2023-01-20", STATUS_ACTIVE,
+                                      2.50, 0.18, 0.50, 420.0));
+    defaults.push_back(std::make_unique<Inverter>("DEV003", "Ambattur", "Inverter Room-1", "2023-02-01", STATUS_ACTIVE,
+                                    25.0, 60.0, 42.0, 18.5));
+    defaults.push_back(std::make_unique<WeatherStation>("DEV004", "Ambattur", "Met Tower", "2023-02-10", STATUS_ACTIVE,
+                                          850.0, 32.0, 4.5));
+
+    defaults.push_back(std::make_unique<SolarPanel>("DEV005", "Coimbatore", "Ground Array-1", "2023-03-01", STATUS_ACTIVE,
+                                      2.50, 0.19, 0.45, 410.0));
+    defaults.push_back(std::make_unique<SolarPanel>("DEV006", "Coimbatore", "Ground Array-2", "2023-03-05", STATUS_ACTIVE,
+                                      2.50, 0.19, 0.45, 395.0));
+    defaults.push_back(std::make_unique<Inverter>("DEV007", "Coimbatore", "Inverter House", "2023-03-10", STATUS_ACTIVE,
+                                    30.0, 55.0, 38.0, 22.0));
+    defaults.push_back(std::make_unique<WeatherStation>("DEV008", "Coimbatore", "Sensor Tower", "2023-03-15", STATUS_ACTIVE,
+                                          920.0, 29.0, 3.2));
+    defaults.push_back(std::make_unique<GridTieMeter>("DEV009", "Coimbatore", "Grid Connection Point", "2023-04-15", STATUS_ACTIVE,
+                                        100.0, 228.0, 230.0));
+
+    defaults.push_back(std::make_unique<SolarPanel>("DEV010", "Madurai", "Rooftop-North", "2023-05-01", STATUS_ACTIVE,
+                                      2.50, 0.17, 0.60, 350.0));
+    defaults.push_back(std::make_unique<Inverter>("DEV011", "Madurai", "Central Inverter", "2023-05-10", STATUS_ACTIVE,
+                                    20.0, 65.0, 45.0, 15.0));
+    defaults.push_back(std::make_unique<GridTieMeter>("DEV012", "Madurai", "Substation", "2023-05-20", STATUS_ACTIVE,
+                                        80.0, 232.0, 230.0));
+
+    for (const auto& device : defaults) devices.emplace(device->getDeviceId(), device.get());
+    for (auto& device : defaults) device.release();
 }
 
 std::string SolarFarmManager::getFaultDescription(const SolarDevice* device) const {
@@ -154,6 +159,18 @@ void SolarFarmManager::updateStatus(const std::string& id, int newStatus) {
         if (newStatus >= STATUS_ACTIVE && newStatus <= STATUS_MAINT) {
             it->second->setStatus(newStatus);
             std::cout << "Status updated for " << id << " to " << Utils::getStatusString(newStatus) << "\n";
+            if (newStatus == STATUS_ACTIVE) {
+                std::priority_queue<MaintenanceTicket> kept;
+                auto pending = maintenanceTickets;
+                while (!pending.empty()) {
+                    if (pending.top().deviceId != id) kept.push(pending.top());
+                    pending.pop();
+                }
+                const auto resolved = maintenanceTickets.size() - kept.size();
+                maintenanceTickets.swap(kept);
+                std::cout << resolved << " maintenance ticket" << (resolved == 1 ? "" : "s")
+                          << " resolved for " << id << ".\n";
+            }
         } else {
             std::cout << "Invalid status value. Must be 0 (Active), 1 (Faulty), or 2 (Maintenance).\n";
         }
@@ -232,14 +249,14 @@ void SolarFarmManager::addNewDevice() {
     int status;
     if (!readDeviceNumber("Enter Status (0=Active, 1=Faulty, 2=Maintenance): ", {0, 2}, status)) return;
 
-    SolarDevice* device = nullptr;
+    std::unique_ptr<SolarDevice> device;
     
     if (deviceType == "Panel") {
         double panelArea;
         if (!readDeviceNumber("Enter Panel Area (m2) (for example: 3.5): ",
                               Utils::panelArea, panelArea)) return;
         double efficiency;
-        if (!readDeviceNumber("Enter Rated Efficiency (0.0-1.0) (for example: 0.18): ",
+        if (!readDeviceNumber("Enter Rated Efficiency (0.05-0.25) (for example: 0.18): ",
                               Utils::ratedEfficiency, efficiency)) return;
         double degradation;
         if (!readDeviceNumber("Enter Degradation (%/year) (for example: 0.5): ",
@@ -248,7 +265,7 @@ void SolarFarmManager::addNewDevice() {
         if (!readDeviceNumber("Enter Current Output (W) (for example: 400): ",
                               {0, 20000}, currentOutput)) return;
         
-        device = new SolarPanel(deviceId, farm, location, installDate, status,
+        device = std::make_unique<SolarPanel>(deviceId, farm, location, installDate, status,
                                panelArea, efficiency, degradation, currentOutput);
     }
     else if (deviceType == "Inverter") {
@@ -265,7 +282,7 @@ void SolarFarmManager::addNewDevice() {
         if (!readDeviceNumber("Enter Current Output (kW) (for example: 18.5): ",
                               {0, 500}, currentOutputKW)) return;
         
-        device = new Inverter(deviceId, farm, location, installDate, status,
+        device = std::make_unique<Inverter>(deviceId, farm, location, installDate, status,
                              capacityKW, tempThreshold, currentTemp, currentOutputKW);
     }
     else if (deviceType == "WeatherStation") {
@@ -279,7 +296,7 @@ void SolarFarmManager::addNewDevice() {
         if (!readDeviceNumber("Enter Wind Speed (m/s) (for example: 4.5): ",
                               {0, 40}, windSpeed)) return;
         
-        device = new WeatherStation(deviceId, farm, location, installDate, status,
+        device = std::make_unique<WeatherStation>(deviceId, farm, location, installDate, status,
                                    irradiance, temperature, windSpeed);
     }
     else if (deviceType == "GridTieMeter") {
@@ -293,12 +310,12 @@ void SolarFarmManager::addNewDevice() {
         if (!readDeviceNumber("Enter Rated Voltage (V) (for example: 230): ",
                               Utils::ratedVoltage, ratedVoltage)) return;
         
-        device = new GridTieMeter(deviceId, farm, location, installDate, status,
+        device = std::make_unique<GridTieMeter>(deviceId, farm, location, installDate, status,
                                  capacity, gridVoltage, ratedVoltage);
     }
     
-    if (device) {
-        devices[deviceId] = device;
+    if (device && devices.emplace(deviceId, device.get()).second) {
+        device.release();
         std::cout << "Device added successfully.\n";
         std::cout << "Use Save / Load CSV to save your changes.\n";
     }
@@ -327,7 +344,7 @@ void SolarFarmManager::ingestSensorReading() {
             std::cout << "Invalid parameter for Panel. Use: currentOutput\n";
             return;
         }
-        value = Utils::readNonNegativeDouble("Enter value (W): ");
+        value = Utils::readSignedDouble("Enter value (W): ");
         static_cast<SolarPanel*>(device)->setCurrentOutput(value);
     }
     else if (type == "Inverter") {
@@ -350,7 +367,7 @@ void SolarFarmManager::ingestSensorReading() {
         std::cout << "Available parameters: irradiance, temperature, windSpeed\n";
         param = Utils::readNonEmptyLine("Enter parameter name: ");
         if (param == "irradiance") {
-            value = Utils::readNonNegativeDouble("Enter value (W/m2): ");
+            value = Utils::readSignedDouble("Enter value (W/m2): ");
             static_cast<WeatherStation*>(device)->setIrradiance(value);
         }
         else if (param == "temperature") {
@@ -387,6 +404,10 @@ void SolarFarmManager::ingestSensorReading() {
 }
 
 void SolarFarmManager::applyReading(const SensorReading& reading) {
+    if (!std::isfinite(reading.getValue())) {
+        std::cerr << "Error: Reading for " << reading.getDeviceId() << " must be finite.\n";
+        return;
+    }
     auto it = devices.find(reading.getDeviceId());
     if (it != devices.end()) {
         SolarDevice* device = it->second;
@@ -449,7 +470,7 @@ void SolarFarmManager::generateAnalytics() const {
             inverterCount++;
             const Inverter* inv = static_cast<const Inverter*>(device);
             totalInverterOutput += inv->getCurrentOutputKW();
-            if (inv->calculateEfficiency() < 0.80) inverterUnderperf++;
+            if (inv->calculateEfficiency() < 0.80 - Utils::faultTolerance) inverterUnderperf++;
         }
         else if (type == "WeatherStation") wsCount++;
         else if (type == "GridTieMeter") gtmCount++;
@@ -567,14 +588,20 @@ bool SolarFarmManager::loadData(const std::string& filename) {
 
     if (!FileManager::loadFromCSV(batch.entries, filename)) return false;
 
+    auto sameDevice = [&](const std::string& id) {
+        auto old = devices.find(id);
+        auto next = batch.entries.find(id);
+        return old != devices.end() && next != batch.entries.end() &&
+               old->second->getDeviceType() == next->second->getDeviceType();
+    };
     std::deque<SensorReading> keptReadings;
     for (const auto& reading : readingLog) {
-        if (batch.entries.count(reading.getDeviceId())) keptReadings.push_back(reading);
+        if (sameDevice(reading.getDeviceId())) keptReadings.push_back(reading);
     }
     std::priority_queue<MaintenanceTicket> keptTickets;
     auto pending = maintenanceTickets;
     while (!pending.empty()) {
-        if (batch.entries.count(pending.top().deviceId)) keptTickets.push(pending.top());
+        if (sameDevice(pending.top().deviceId)) keptTickets.push(pending.top());
         pending.pop();
     }
     devices.swap(batch.entries);

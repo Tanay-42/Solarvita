@@ -10,6 +10,7 @@
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <queue>
 #include <sstream>
@@ -147,9 +148,6 @@ std::string uniquePath() {
 void testReplacementAndPrecision() {
     const std::string path = uniquePath() + ".csv";
     std::ofstream(path) << "old data\n";
-#ifdef _WIN32
-    std::ofstream(path + ".bak") << "stale backup\n";
-#endif
     Inverter inv("Hot", "West", "Shed", "2024-03-01", 0, 25, 60, 60.00001, 18.5);
     CHECK(inv.detectFault());
     CHECK(FileManager::saveToCSV({{"Hot", &inv}}, path));
@@ -208,11 +206,18 @@ void testStrictCsv() {
         << "Cap" << grid << "230,501\n"
         << "Limit,Inverter,West,Shed,2024-03-01,0,0,0,0,0,25,29,42,18,0,0,0,0,0,0\n"
         << "Small,Inverter,West,Shed,2024-03-01,0,0,0,0,0,0,60,42,18,0,0,0,0,0,0\n"
+        << "Date,Panel,West,Roof,2024-02-30,1,2,0.2,0,350" << tail << '\n'
+        << "Type,Unknown,West,Roof,2024-03-01,1,2,0.2,0,350" << tail << '\n'
         << "Good" << valid << '\n';
     out.close();
     std::map<std::string, SolarDevice*> loaded;
-    CHECK(FileManager::loadFromCSV(loaded, path));
-    CHECK(loaded.size() == 1 && loaded.count("Good"));
+    std::ostringstream warnings;
+    auto original = std::cerr.rdbuf(warnings.rdbuf());
+    const bool success = FileManager::loadFromCSV(loaded, path);
+    std::cerr.rdbuf(original);
+    CHECK(!success);
+    CHECK(loaded.empty());
+    CHECK(warnings.str().find("Load cancelled: 17 invalid lines in " + path) != std::string::npos);
     for (const auto& entry : loaded) delete entry.second;
     CHECK(std::remove(path.c_str()) == 0);
 }
@@ -339,6 +344,88 @@ std::string consoleReport(const SolarFarmManager& manager) {
     RedirectOutput output;
     manager.generateReports();
     return output.stream.str();
+}
+
+void testTicketResolution() {
+    const std::string path = uniquePath() + ".csv";
+    Inverter inv("I", "West", "Shed", "2024-03-01", 0, 3, 60, 42, 2.4);
+    CHECK(FileManager::saveToCSV({{"I", &inv}}, path));
+    SolarFarmManager manager;
+    CHECK(manager.loadData(path));
+    CHECK(consoleReport(manager).find("Inverters under 80% efficiency: 0\n") != std::string::npos);
+    {
+        RedirectInput input("I\ncurrentTemp\n70\n");
+        manager.ingestSensorReading();
+    }
+    auto oneTicket = [&] {
+        const auto report = consoleReport(manager);
+        return report.find("[2] I - Overheating") != std::string::npos &&
+               report.find("[2]") == report.rfind("[2]");
+    };
+    manager.predictiveMaintenance();
+    CHECK(oneTicket());
+    manager.updateStatus("I", STATUS_MAINT);
+    CHECK(oneTicket());
+    {
+        RedirectOutput output;
+        manager.updateStatus("I", STATUS_ACTIVE);
+        CHECK(output.stream.str().find("1 maintenance ticket resolved for I.") != std::string::npos);
+    }
+    CHECK(consoleReport(manager).find("No maintenance tickets.") != std::string::npos);
+    manager.predictiveMaintenance();
+    CHECK(oneTicket());
+    SolarPanel panel("I", "West", "Roof", "2024-03-01", 0, 2, 0.2, 0, 350);
+    CHECK(FileManager::saveToCSV({{"I", &panel}}, path));
+    CHECK(manager.loadData(path));
+    const auto report = consoleReport(manager);
+    CHECK(report.find("No readings recorded.") != std::string::npos);
+    CHECK(report.find("No maintenance tickets.") != std::string::npos);
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
+void testReadingValues() {
+    SensorReading reading;
+    CHECK(reading.getValue() == 0.0);
+    CHECK(!Utils::isValidDate("2024-03-0\xfe", 2026, 6, 15));
+    SolarFarmManager manager;
+    const auto before = consoleReport(manager);
+    for (double value : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        manager.applyReading({"DEV001", "currentOutput", value, ""});
+        CHECK(consoleReport(manager) == before);
+    }
+    {
+        RedirectInput input("DEV001\ncurrentOutput\n-5\nDEV004\nirradiance\n-8\n0\n");
+        manager.ingestSensorReading();
+        manager.ingestSensorReading();
+    }
+    const auto report = consoleReport(manager);
+    CHECK(report.find(" | DEV001 | currentOutput = -5.00") != std::string::npos);
+    CHECK(report.find(" | DEV004 | irradiance = -8.00") != std::string::npos);
+    RedirectInput input("P\n1\nWest\nRoof\n2024-03-01\n0\n2\nb\n");
+    RedirectOutput output;
+    manager.addNewDevice();
+    CHECK(output.stream.str().find("Rated Efficiency (0.05-0.25)") != std::string::npos);
+}
+
+void testRecentReadings() {
+    SolarFarmManager manager;
+    std::ostringstream data;
+    for (int i = 1; i <= 1005; ++i) data << "DEV001\ncurrentOutput\n" << i << "\n";
+    {
+        RedirectInput input(data.str());
+        RedirectOutput output;
+        for (int i = 1; i <= 1005; ++i) manager.ingestSensorReading();
+    }
+    std::istringstream report(consoleReport(manager));
+    std::string line;
+    int count = 0;
+    while (std::getline(report, line)) {
+        auto pos = line.find(" | DEV001 | ");
+        if (pos == std::string::npos) continue;
+        CHECK(line.substr(pos) == " | DEV001 | currentOutput = " + std::to_string(1005 - count) + ".00");
+        ++count;
+    }
+    CHECK(count == 10);
 }
 
 void testReloadHistory() {
@@ -475,11 +562,90 @@ void testDuplicateCsv() {
     duplicate.saveToCSV(append);
     append.close();
     std::map<std::string, SolarDevice*> loaded;
-    CHECK(FileManager::loadFromCSV(loaded, path));
-    CHECK(loaded.size() == 2);
-    auto panel = dynamic_cast<SolarPanel*>(loaded["P"]);
-    CHECK(panel && closeTo(panel->getPanelArea(), 2));
+    CHECK(!FileManager::loadFromCSV(loaded, path));
+    CHECK(loaded.empty());
+    CHECK(!loaded.count("P"));
     for (const auto& entry : loaded) delete entry.second;
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
+std::string fileContents(const std::string& path) {
+    std::ifstream input(path, std::ios::binary);
+    std::ostringstream contents;
+    contents << input.rdbuf();
+    return contents.str();
+}
+
+void testAtomicLoad() {
+    const std::string path = uniquePath() + ".csv";
+    const std::string snapshot = path + ".snapshot";
+    SolarFarmManager manager;
+    const auto count = manager.getDeviceCount();
+    CHECK(manager.saveData(snapshot));
+    const std::string before = fileContents(snapshot);
+    Devices d;
+    for (bool mixed : {false, true}) {
+        std::map<std::string, SolarDevice*> rows;
+        if (mixed) rows.emplace("P", &d.panel);
+        CHECK(FileManager::saveToCSV(rows, path));
+        std::ofstream(path, std::ios::app) << "broken\n";
+        CHECK(!manager.loadData(path));
+        CHECK(manager.getDeviceCount() == count);
+        CHECK(manager.saveData(snapshot));
+        CHECK(fileContents(snapshot) == before);
+    }
+    CHECK(FileManager::saveToCSV({}, path));
+    std::ofstream(path, std::ios::app) << "\n";
+    std::map<std::string, SolarDevice*> occupied{{"I", &d.inverter}};
+    CHECK(!FileManager::loadFromCSV(occupied, path));
+    CHECK(occupied.size() == 1 && occupied.at("I") == &d.inverter);
+    CHECK(manager.loadData(path) && manager.getDeviceCount() == 0);
+    CHECK(std::remove(snapshot.c_str()) == 0);
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
+void testSafeSave() {
+    const std::string path = uniquePath() + ".csv";
+    std::ofstream(path) << "old";
+    std::ofstream(path + ".tmp") << "unrelated";
+    std::ofstream(path + ".bak") << "keep";
+    const double hot = std::nextafter(60.0, 100.0);
+    Inverter inv("I", "West", "Shed", "2024-03-01", 0, 25, 60, hot, 18.5);
+    CHECK(Utils::formatDouble(0.2) == "0.2");
+    CHECK(Utils::formatDouble(18.5) == "18.5");
+    CHECK(FileManager::saveToCSV({{"I", &inv}}, path));
+    CHECK(fileContents(path + ".tmp") == "unrelated");
+    CHECK(fileContents(path + ".bak") == "keep");
+    CHECK(!std::ifstream(path + ".tmp1"));
+    std::map<std::string, SolarDevice*> loaded;
+    CHECK(FileManager::loadFromCSV(loaded, path));
+    auto copy = dynamic_cast<Inverter*>(loaded["I"]);
+    CHECK(copy && copy->getCurrentTemp() == hot && copy->detectFault());
+    for (const auto& entry : loaded) delete entry.second;
+    const std::string before = fileContents(path);
+    for (const char* location : {"Roof, East", "Roof\"", "Roof\r", "Roof\n"}) {
+        inv.setCommonFields("I", "West", location, "2024-03-01", 0);
+        CHECK(!FileManager::saveToCSV({{"I", &inv}}, path));
+        CHECK(fileContents(path) == before);
+    }
+    inv.setCommonFields("I,", "West", "Roof", "2024-03-01", 0);
+    CHECK(!FileManager::saveToCSV({{"I", &inv}}, path));
+    inv.setCommonFields("I", "West\"", "Roof", "2024-03-01", 0);
+    CHECK(!FileManager::saveToCSV({{"I", &inv}}, path));
+    inv.setCommonFields("I", "West", "Roof", "2024-03-01\r", 0);
+    CHECK(!FileManager::saveToCSV({{"I", &inv}}, path));
+    CHECK(fileContents(path) == before);
+    for (int i = 1; i < 100; ++i) std::ofstream(path + ".tmp" + std::to_string(i)) << "keep";
+    CHECK(!FileManager::saveToCSV({}, path));
+    CHECK(fileContents(path) == before);
+    bool intact = true;
+    for (int i = 1; i < 100; ++i) {
+        const auto temp = path + ".tmp" + std::to_string(i);
+        if (fileContents(temp) != "keep" || std::remove(temp.c_str()) != 0) intact = false;
+    }
+    CHECK(intact);
+    CHECK(std::remove((path + ".tmp").c_str()) == 0);
+    CHECK(std::remove((path + ".bak").c_str()) == 0);
     CHECK(std::remove(path.c_str()) == 0);
 }
 
@@ -553,6 +719,8 @@ int main() {
     testManagerCsv();
     testDuplicateCsv();
     testManagerSave();
+    testAtomicLoad();
+    testSafeSave();
     testTickets();
     testUtils();
     testInstallDates();
@@ -565,6 +733,9 @@ int main() {
     testManagerTickets();
     testFixedDates();
     testReloadHistory();
+    testTicketResolution();
+    testReadingValues();
+    testRecentReadings();
     std::cout << passed << " passed, " << failed << " failed\n";
     return failed != 0;
 }

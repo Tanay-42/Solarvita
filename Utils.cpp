@@ -5,6 +5,17 @@
 
 namespace Utils {
 
+std::string formatDouble(double value) {
+    std::ostringstream output;
+    output << std::setprecision(15) << value;
+    std::istringstream input(output.str());
+    double parsed;
+    if (input >> parsed && parsed == value) return output.str();
+    output.str("");
+    output << std::setprecision(17) << value;
+    return output.str();
+}
+
 bool isValidDate(const std::string& date) {
     const std::time_t now = std::time(nullptr);
     if (now == std::time_t(-1)) return false;
@@ -19,7 +30,7 @@ bool isValidDate(const std::string& date, int todayYear, int todayMonth, int tod
     
     for (int i = 0; i < 10; ++i) {
         if (i == 4 || i == 7) continue;
-        if (!std::isdigit(date[i])) return false;
+        if (!std::isdigit(static_cast<unsigned char>(date[i]))) return false;
     }
     
     int year = std::stoi(date.substr(0, 4));

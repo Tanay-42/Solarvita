@@ -46,6 +46,7 @@ void WeatherStation::saveToCSV(std::ofstream& file) const {
     file << deviceId << ",WeatherStation," << farm << "," << location << "," << installDate << ","
          << status << ","
          << "0,0,0,0,0,0,0,0,"
-         << irradiance << "," << temperature << "," << windSpeed << ","
+         << Utils::formatDouble(irradiance) << "," << Utils::formatDouble(temperature) << ","
+         << Utils::formatDouble(windSpeed) << ","
          << "0,0,0\n";
 }

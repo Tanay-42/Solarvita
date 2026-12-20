@@ -49,6 +49,7 @@ void SolarPanel::displayInfo() const {
 void SolarPanel::saveToCSV(std::ofstream& file) const {
     file << deviceId << ",Panel," << farm << "," << location << "," << installDate << ","
          << status << ","
-         << panelArea << "," << efficiency << "," << degradation << "," << currentOutput << ","
+         << Utils::formatDouble(panelArea) << "," << Utils::formatDouble(efficiency) << ","
+         << Utils::formatDouble(degradation) << "," << Utils::formatDouble(currentOutput) << ","
          << "0,0,0,0,0,0,0,0,0,0\n";
 }
