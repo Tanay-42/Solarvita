@@ -12,6 +12,7 @@
 #include <iostream>
 #include <map>
 #include <queue>
+#include <sstream>
 #include <string>
 #include <chrono>
 #include <type_traits>
@@ -143,6 +144,164 @@ std::string uniquePath() {
     return "tests/tmp_" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count());
 }
 
+void testReplacementAndPrecision() {
+    const std::string path = uniquePath() + ".csv";
+    std::ofstream(path) << "old data\n";
+#ifdef _WIN32
+    std::ofstream(path + ".bak") << "stale backup\n";
+#endif
+    Inverter inv("Hot", "West", "Shed", "2024-03-01", 0, 25, 60, 60.00001, 18.5);
+    CHECK(inv.detectFault());
+    CHECK(FileManager::saveToCSV({{"Hot", &inv}}, path));
+    CHECK(!std::ifstream(path + ".tmp"));
+    CHECK(!std::ifstream(path + ".bak"));
+    std::map<std::string, SolarDevice*> loaded;
+    CHECK(FileManager::loadFromCSV(loaded, path));
+    auto copy = dynamic_cast<Inverter*>(loaded["Hot"]);
+    CHECK(copy && copy->detectFault());
+    CHECK(copy && std::abs(copy->getCurrentTemp() - 60.00001) < 1e-9);
+    for (const auto& entry : loaded) delete entry.second;
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
+void testStrictCsv() {
+    const std::string path = uniquePath() + ".csv";
+    CHECK(FileManager::saveToCSV({}, path));
+    std::string header;
+    std::ifstream input(path);
+    std::getline(input, header);
+    input.close();
+    const std::string panel = ",Panel,West,Roof,2024-03-01,";
+    const std::string tail = ",0,0,0,0,0,0,0,0,0,0";
+    const std::string grid = ",GridTieMeter,West,Gate,2024-03-01,2,0,0,0,0,0,0,0,0,0,0,0,700,";
+    for (const char* ending : {"\n", "\r\n"}) {
+        std::ofstream out(path, std::ios::binary);
+        out << header << ending
+            << "P" << panel << "0,2,0.2,0,-1" << tail << ending
+            << "G" << grid << "100,500" << ending;
+        out.close();
+        std::map<std::string, SolarDevice*> loaded;
+        CHECK(FileManager::loadFromCSV(loaded, path));
+        CHECK(loaded.size() == 2);
+        auto p = dynamic_cast<SolarPanel*>(loaded["P"]);
+        auto g = dynamic_cast<GridTieMeter*>(loaded["G"]);
+        CHECK(p && p->getCurrentOutput() == -1);
+        CHECK(g && g->getGridVoltage() == 700 && g->getCapacity() == 500);
+        for (const auto& entry : loaded) delete entry.second;
+    }
+
+    std::ofstream out(path);
+    const std::string valid = panel + "1,2,0.2,0,350" + tail;
+    out << header << '\n'
+        << "NaN" << panel << "0,2,0.2,0,nan" << tail << '\n'
+        << "Inf" << panel << "0,2,0.2,0,inf" << tail << '\n'
+        << "Bad" << panel << "9xyz,2,0.2,0,350" << tail << '\n'
+        << "Suffix" << panel << "1abc,2,0.2,0,350" << tail << '\n'
+        << "Output" << panel << "0,2,0.2,0,350xyz" << tail << '\n'
+        << valid << '\n'
+        << "Status" << panel << "3,2,0.2,0,350" << tail << '\n'
+        << "Extra" << valid << ",\n"
+        << "Area" << panel << "0,0,0.2,0,350" << tail << '\n'
+        << "Eff" << panel << "0,2,0.26,0,350" << tail << '\n'
+        << "Deg" << panel << "0,2,0.2,6,350" << tail << '\n'
+        << "Volt" << grid << "0,100\n"
+        << "Cap" << grid << "230,501\n"
+        << "Limit,Inverter,West,Shed,2024-03-01,0,0,0,0,0,25,29,42,18,0,0,0,0,0,0\n"
+        << "Small,Inverter,West,Shed,2024-03-01,0,0,0,0,0,0,60,42,18,0,0,0,0,0,0\n"
+        << "Good" << valid << '\n';
+    out.close();
+    std::map<std::string, SolarDevice*> loaded;
+    CHECK(FileManager::loadFromCSV(loaded, path));
+    CHECK(loaded.size() == 1 && loaded.count("Good"));
+    for (const auto& entry : loaded) delete entry.second;
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
+void testRounding() {
+    SolarPanel panel("P", "West", "Roof", "2024-03-01", 0, 1.1, 0.14, 0, 92.4);
+    GridTieMeter meter("G", "West", "Gate", "2024-03-01", 0, 100, 110.11, 100.1);
+    CHECK(!panel.detectFault());
+    CHECK(!meter.detectFault());
+    panel.setCurrentOutput(92.3);
+    meter.setGridVoltage(110.12);
+    CHECK(panel.detectFault());
+    CHECK(meter.detectFault());
+}
+
+struct RedirectInput {
+    std::istringstream stream;
+    std::streambuf* original;
+    explicit RedirectInput(const std::string& data)
+        : stream(data), original(std::cin.rdbuf(stream.rdbuf())) {}
+    ~RedirectInput() { std::cin.rdbuf(original); }
+};
+
+template<typename F>
+bool throwsInputClosed(F read) {
+    RedirectInput input("");
+    try {
+        read();
+    } catch (const Utils::InputClosed&) {
+        return true;
+    }
+    return false;
+}
+
+void testInput() {
+    CHECK(throwsInputClosed([] { Utils::readNonEmptyLine(""); }));
+    CHECK(throwsInputClosed([] { Utils::readIntInRange("", 0, 2); }));
+    CHECK(throwsInputClosed([] { Utils::readNonNegativeDouble(""); }));
+    CHECK(throwsInputClosed([] { Utils::readSignedDouble(""); }));
+    RedirectInput input("-5\n");
+    CHECK(Utils::readSignedDouble("") == -5);
+}
+
+void testDeviceInput() {
+    SolarFarmManager manager;
+    const auto count = manager.getDeviceCount();
+    const std::string path = uniquePath() + ".csv";
+    try {
+        RedirectInput input(
+            "Skip\n1\nWest\nRoof\n2024-03-01\n0\n2\n0.2\nb\n"
+            "back\n"
+            "bad,id\nP\n1\nbad\"farm\nWest\nbad,place\nRoof\n2024-03-01\n1abc\n1\n2\n0.2\n0\n0\n"
+            "W\n3\nWest\nTower\n2024-03-01\n0\n0\n-5\n0\n"
+            "I\n2\nWest\nShed\n2024-03-01\n0\n25\n60\n0\n0\n"
+            "W\ntemperature\n-12\n");
+        manager.addNewDevice();
+        CHECK(manager.getDeviceCount() == count);
+        manager.addNewDevice();
+        CHECK(manager.getDeviceCount() == count);
+        manager.addNewDevice();
+        manager.addNewDevice();
+        manager.addNewDevice();
+        CHECK(manager.getDeviceCount() == count + 3);
+        CHECK(manager.saveData(path));
+        std::ifstream saved(path);
+        std::string row;
+        bool panel = false, weather = false, inverter = false;
+        while (std::getline(saved, row)) {
+            if (row.find("P,Panel,West,Roof,2024-03-01,1,2,0.2,0,0,") == 0) panel = true;
+            if (row.find("W,WeatherStation,") == 0 && row.find(",0,-5,0,") != std::string::npos) weather = true;
+            if (row.find("I,Inverter,") == 0 && row.find(",25,60,0,0,") != std::string::npos) inverter = true;
+        }
+        CHECK(panel);
+        CHECK(weather);
+        CHECK(inverter);
+        saved.close();
+        manager.ingestSensorReading();
+        CHECK(manager.saveData(path));
+        std::map<std::string, SolarDevice*> loaded;
+        CHECK(FileManager::loadFromCSV(loaded, path));
+        auto station = dynamic_cast<WeatherStation*>(loaded["W"]);
+        CHECK(station && station->getTemperature() == -12);
+        for (const auto& entry : loaded) delete entry.second;
+    } catch (const Utils::InputClosed&) {
+        CHECK(false);
+    }
+    CHECK(std::remove(path.c_str()) == 0);
+}
+
 void testManagerCsv() {
     const std::string base = uniquePath();
     const std::string path = base + ".csv";
@@ -261,6 +420,11 @@ int main() {
     testTickets();
     testUtils();
     testInstallDates();
+    testReplacementAndPrecision();
+    testStrictCsv();
+    testRounding();
+    testInput();
+    testDeviceInput();
     std::cout << passed << " passed, " << failed << " failed\n";
     return failed != 0;
 }

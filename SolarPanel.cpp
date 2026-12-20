@@ -20,7 +20,7 @@ double SolarPanel::calculateEfficiency() const {
 
 bool SolarPanel::detectFault() const {
     double liveEff = calculateEfficiency();
-    return (liveEff < 0.60) || (currentOutput < 0);
+    return (liveEff < 0.60 - Utils::faultTolerance) || (currentOutput < 0);
 }
 
 void SolarPanel::displayInfo() const {

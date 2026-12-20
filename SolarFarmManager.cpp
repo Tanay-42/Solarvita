@@ -162,12 +162,39 @@ void SolarFarmManager::updateStatus(const std::string& id, int newStatus) {
     }
 }
 
+namespace {
+bool isBack(const std::string& input) {
+    return input == "b" || input == "back";
+}
+
+bool readDeviceText(const std::string& prompt, std::string& value) {
+    while (true) {
+        value = Utils::readNonEmptyLine(prompt);
+        if (isBack(value)) return false;
+        if (value.find_first_of(",\"") == std::string::npos) return true;
+        std::cout << "Commas and double quotes are not allowed. Please try again.\n";
+    }
+}
+
+template<typename T>
+bool readDeviceNumber(const std::string& prompt, Utils::Range range, T& value) {
+    while (true) {
+        std::string input = Utils::readNonEmptyLine(prompt);
+        if (isBack(input)) return false;
+        std::istringstream stream(input);
+        if (stream >> value && stream.eof() && range.contains(value)) return true;
+        std::cout << "Invalid value. Enter a number between " << range.min
+                  << " and " << range.max << ".\n";
+    }
+}
+}
+
 void SolarFarmManager::addNewDevice() {
     std::cout << "\n=== Add New Device ===\n";
-    std::cout << "(Enter 0 at any time to go back)\n";
+    std::cout << "(Enter b or back at any time to go back)\n";
     
-    std::string deviceId = Utils::readNonEmptyLine("Enter Device ID: ");
-    if (deviceId == "0") return;
+    std::string deviceId;
+    if (!readDeviceText("Enter Device ID: ", deviceId)) return;
     if (devices.find(deviceId) != devices.end()) {
         std::cout << "Device ID already exists.\n";
         return;
@@ -181,7 +208,7 @@ void SolarFarmManager::addNewDevice() {
         std::cout << "3. WeatherStation\n";
         std::cout << "4. GridTieMeter\n";
         std::string choice = Utils::readNonEmptyLine("Enter choice (1-4): ");
-        if (choice == "0") return;
+        if (isBack(choice)) return;
         if (choice == "1") { deviceType = "Panel"; break; }
         if (choice == "2") { deviceType = "Inverter"; break; }
         if (choice == "3") { deviceType = "WeatherStation"; break; }
@@ -189,152 +216,82 @@ void SolarFarmManager::addNewDevice() {
         std::cout << "Invalid choice. Please enter 1, 2, 3 or 4.\n";
     }
     
-    std::string farm = Utils::readNonEmptyLine("Enter Farm (City): ");
-    if (farm == "0") return;
-    std::string location = Utils::readNonEmptyLine("Enter Location (Place where device is installed): ");
-    if (location == "0") return;
+    std::string farm;
+    if (!readDeviceText("Enter Farm (City): ", farm)) return;
+    std::string location;
+    if (!readDeviceText("Enter Location (Place where device is installed): ", location)) return;
     
     std::string installDate;
     while (true) {
         installDate = Utils::readNonEmptyLine("Enter Install Date (YYYY-MM-DD): ");
-        if (installDate == "0") return;
+        if (isBack(installDate)) return;
         if (Utils::isValidDate(installDate)) break;
         std::cout << "Invalid date. Please enter a valid date in YYYY-MM-DD format.\n";
     }
     
-    // For status, 0=Active is valid, so use 'b' or 'back' to go back
-    int status = -1;
-    while (status == -1) {
-        std::string statusInput = Utils::readNonEmptyLine("Enter Status (0=Active, 1=Faulty, 2=Maintenance): ");
-        if (statusInput == "b" || statusInput == "back") return;
-        try {
-            int val = std::stoi(statusInput);
-            if (val >= 0 && val <= 2) {
-                status = val;
-            } else {
-                std::cout << "Value must be 0, 1, or 2.\n";
-            }
-        } catch (...) {
-            std::cout << "Invalid input. Enter 0, 1, or 2.\n";
-        }
-    }
-    
+    int status;
+    if (!readDeviceNumber("Enter Status (0=Active, 1=Faulty, 2=Maintenance): ", {0, 2}, status)) return;
+
     SolarDevice* device = nullptr;
     
     if (deviceType == "Panel") {
         double panelArea;
-        while (true) {
-            panelArea = Utils::readNonNegativeDouble("Enter Panel Area (m2) (for example: 3.5): ");
-            if (panelArea == 0) return;
-            if (panelArea >= 0.5 && panelArea <= 50) break;
-            std::cout << "Invalid value. Panel Area must be between 0.5 and 50 m2.\n";
-        }
+        if (!readDeviceNumber("Enter Panel Area (m2) (for example: 3.5): ",
+                              Utils::panelArea, panelArea)) return;
         double efficiency;
-        while (true) {
-            efficiency = Utils::readNonNegativeDouble("Enter Rated Efficiency (0.0-1.0) (for example: 0.18): ");
-            if (efficiency == 0) return;
-            if (efficiency >= 0.05 && efficiency <= 0.25) break;
-            std::cout << "Invalid value. Rated Efficiency must be between 0.05 and 0.25.\n";
-        }
+        if (!readDeviceNumber("Enter Rated Efficiency (0.0-1.0) (for example: 0.18): ",
+                              Utils::ratedEfficiency, efficiency)) return;
         double degradation;
-        while (true) {
-            degradation = Utils::readNonNegativeDouble("Enter Degradation (%/year) (for example: 0.5): ");
-            if (degradation == 0) return;
-            if (degradation >= 0.0 && degradation <= 5.0) break;
-            std::cout << "Invalid value. Degradation must be between 0.0 and 5.0 %/year.\n";
-        }
+        if (!readDeviceNumber("Enter Degradation (%/year) (for example: 0.5): ",
+                              Utils::degradation, degradation)) return;
         double currentOutput;
-        while (true) {
-            currentOutput = Utils::readNonNegativeDouble("Enter Current Output (W) (for example: 400): ");
-            if (currentOutput == 0) return;
-            if (currentOutput >= 0 && currentOutput <= 20000) break;
-            std::cout << "Invalid value. Current Output must be between 0 and 20000 W.\n";
-        }
+        if (!readDeviceNumber("Enter Current Output (W) (for example: 400): ",
+                              {0, 20000}, currentOutput)) return;
         
         device = new SolarPanel(deviceId, farm, location, installDate, status,
                                panelArea, efficiency, degradation, currentOutput);
     }
     else if (deviceType == "Inverter") {
         double capacityKW;
-        while (true) {
-            capacityKW = Utils::readNonNegativeDouble("Enter Capacity (kW) (for example: 25): ");
-            if (capacityKW == 0) return;
-            if (capacityKW >= 1 && capacityKW <= 500) break;
-            std::cout << "Invalid value. Capacity must be between 1 and 500 kW.\n";
-        }
+        if (!readDeviceNumber("Enter Capacity (kW) (for example: 25): ",
+                              Utils::capacityKW, capacityKW)) return;
         double tempThreshold;
-        while (true) {
-            tempThreshold = Utils::readNonNegativeDouble("Enter Temperature Threshold (C) (for example: 60): ");
-            if (tempThreshold == 0) return;
-            if (tempThreshold >= 30 && tempThreshold <= 90) break;
-            std::cout << "Invalid value. Temperature Threshold must be between 30 and 90 C.\n";
-        }
+        if (!readDeviceNumber("Enter Temperature Threshold (C) (for example: 60): ",
+                              Utils::tempThreshold, tempThreshold)) return;
         double currentTemp;
-        while (true) {
-            currentTemp = Utils::readNonNegativeDouble("Enter Current Temperature (C) (for example: 42): ");
-            if (currentTemp == 0) return;
-            if (currentTemp >= 0 && currentTemp <= 100) break;
-            std::cout << "Invalid value. Current Temperature must be between 0 and 100 C.\n";
-        }
+        if (!readDeviceNumber("Enter Current Temperature (C) (for example: 42): ",
+                              {0, 100}, currentTemp)) return;
         double currentOutputKW;
-        while (true) {
-            currentOutputKW = Utils::readNonNegativeDouble("Enter Current Output (kW) (for example: 18.5): ");
-            if (currentOutputKW == 0) return;
-            if (currentOutputKW >= 0 && currentOutputKW <= 500) break;
-            std::cout << "Invalid value. Current Output must be between 0 and 500 kW.\n";
-        }
+        if (!readDeviceNumber("Enter Current Output (kW) (for example: 18.5): ",
+                              {0, 500}, currentOutputKW)) return;
         
         device = new Inverter(deviceId, farm, location, installDate, status,
                              capacityKW, tempThreshold, currentTemp, currentOutputKW);
     }
     else if (deviceType == "WeatherStation") {
         double irradiance;
-        while (true) {
-            irradiance = Utils::readNonNegativeDouble("Enter Irradiance (W/m2) (for example: 850): ");
-            if (irradiance == 0) return;
-            if (irradiance >= 0 && irradiance <= 1500) break;
-            std::cout << "Invalid value. Irradiance must be between 0 and 1500 W/m2.\n";
-        }
+        if (!readDeviceNumber("Enter Irradiance (W/m2) (for example: 850): ",
+                              {0, 1500}, irradiance)) return;
         double temperature;
-        while (true) {
-            temperature = Utils::readNonNegativeDouble("Enter Temperature (C) (for example: 32): ");
-            if (temperature == 0) return;
-            if (temperature >= -10 && temperature <= 60) break;
-            std::cout << "Invalid value. Temperature must be between -10 and 60 C.\n";
-        }
+        if (!readDeviceNumber("Enter Temperature (C) (for example: 32): ",
+                              {-10, 60}, temperature)) return;
         double windSpeed;
-        while (true) {
-            windSpeed = Utils::readNonNegativeDouble("Enter Wind Speed (m/s) (for example: 4.5): ");
-            if (windSpeed == 0) return;
-            if (windSpeed >= 0 && windSpeed <= 40) break;
-            std::cout << "Invalid value. Wind Speed must be between 0 and 40 m/s.\n";
-        }
+        if (!readDeviceNumber("Enter Wind Speed (m/s) (for example: 4.5): ",
+                              {0, 40}, windSpeed)) return;
         
         device = new WeatherStation(deviceId, farm, location, installDate, status,
                                    irradiance, temperature, windSpeed);
     }
     else if (deviceType == "GridTieMeter") {
         double capacity;
-        while (true) {
-            capacity = Utils::readNonNegativeDouble("Enter Capacity (kW) (for example: 100): ");
-            if (capacity == 0) return;
-            if (capacity >= 1 && capacity <= 500) break;
-            std::cout << "Invalid value. Capacity must be between 1 and 500 kW.\n";
-        }
+        if (!readDeviceNumber("Enter Capacity (kW) (for example: 100): ",
+                              Utils::capacityKW, capacity)) return;
         double gridVoltage;
-        while (true) {
-            gridVoltage = Utils::readNonNegativeDouble("Enter Grid Voltage (V) (for example: 228): ");
-            if (gridVoltage == 0) return;
-            if (gridVoltage >= 100 && gridVoltage <= 500) break;
-            std::cout << "Invalid value. Grid Voltage must be between 100 and 500 V.\n";
-        }
+        if (!readDeviceNumber("Enter Grid Voltage (V) (for example: 228): ",
+                              {100, 500}, gridVoltage)) return;
         double ratedVoltage;
-        while (true) {
-            ratedVoltage = Utils::readNonNegativeDouble("Enter Rated Voltage (V) (for example: 230): ");
-            if (ratedVoltage == 0) return;
-            if (ratedVoltage >= 100 && ratedVoltage <= 500) break;
-            std::cout << "Invalid value. Rated Voltage must be between 100 and 500 V.\n";
-        }
+        if (!readDeviceNumber("Enter Rated Voltage (V) (for example: 230): ",
+                              Utils::ratedVoltage, ratedVoltage)) return;
         
         device = new GridTieMeter(deviceId, farm, location, installDate, status,
                                  capacity, gridVoltage, ratedVoltage);
@@ -397,7 +354,7 @@ void SolarFarmManager::ingestSensorReading() {
             static_cast<WeatherStation*>(device)->setIrradiance(value);
         }
         else if (param == "temperature") {
-            value = Utils::readNonNegativeDouble("Enter value (C): ");
+            value = Utils::readSignedDouble("Enter value (C): ");
             static_cast<WeatherStation*>(device)->setTemperature(value);
         }
         else if (param == "windSpeed") {

@@ -22,7 +22,7 @@ double GridTieMeter::calculateEfficiency() const {
 bool GridTieMeter::detectFault() const {
     if (ratedVoltage <= 0) return false;
     double diff = std::abs(gridVoltage - ratedVoltage);
-    return (diff / ratedVoltage) > 0.10;
+    return (diff / ratedVoltage) > 0.10 + Utils::faultTolerance;
 }
 
 void GridTieMeter::displayInfo() const {

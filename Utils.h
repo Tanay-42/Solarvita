@@ -12,10 +12,25 @@
 #define STATUS_MAINT   2
 
 namespace Utils {
+    struct InputClosed {};
+
+    struct Range {
+        double min, max;
+        bool contains(double value) const { return value >= min && value <= max; }
+    };
+    constexpr Range panelArea{0.5, 50};
+    constexpr Range ratedEfficiency{0.05, 0.25};
+    constexpr Range degradation{0, 5};
+    constexpr Range capacityKW{1, 500};
+    constexpr Range tempThreshold{30, 90};
+    constexpr Range ratedVoltage{100, 500};
+    constexpr double faultTolerance = 1e-9;
+
     bool isValidDate(const std::string& date);
     std::string readNonEmptyLine(const std::string& prompt);
     int readIntInRange(const std::string& prompt, int minVal, int maxVal);
     double readNonNegativeDouble(const std::string& prompt);
+    double readSignedDouble(const std::string& prompt);
     void clearCin();
     std::string getStatusString(int status);
     std::string getCurrentTimestamp();

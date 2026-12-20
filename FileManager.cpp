@@ -8,6 +8,9 @@
 #include <sstream>
 #include <iostream>
 #include <cerrno>
+#include <cmath>
+#include <iomanip>
+#include <stdexcept>
 #include <cstdio>
 #include <memory>
 
@@ -18,6 +21,20 @@ constexpr char csvHeader[] =
     "capacityKW,tempThreshold,currentTemp,currentOutputKW,"
     "irradiance,temperature,windSpeed,"
     "gridVoltage,ratedVoltage,capacity";
+
+double parseNumber(const std::string& token) {
+    std::size_t pos;
+    double value = std::stod(token, &pos);
+    if (pos != token.size() || !std::isfinite(value))
+        throw std::invalid_argument("invalid number");
+    return value;
+}
+
+double parseConfig(const std::string& token, Utils::Range range) {
+    double value = parseNumber(token);
+    if (!range.contains(value)) throw std::out_of_range("configuration out of range");
+    return value;
+}
 }
 
 bool FileManager::saveToCSV(const std::map<std::string, SolarDevice*>& devices, const std::string& filename) {
@@ -28,7 +45,7 @@ bool FileManager::saveToCSV(const std::map<std::string, SolarDevice*>& devices, 
         return false;
     }
 
-    file << csvHeader << '\n';
+    file << csvHeader << '\n' << std::setprecision(15);
     for (const auto& pair : devices) {
         pair.second->saveToCSV(file);
     }
@@ -42,17 +59,37 @@ bool FileManager::saveToCSV(const std::map<std::string, SolarDevice*>& devices, 
     }
 
 #ifdef _WIN32
-    if (std::remove(filename.c_str()) != 0 && errno != ENOENT) {
-        std::cerr << "Error: Could not replace " << filename << "\n";
+    const std::string backup = filename + ".bak";
+    std::FILE* target = std::fopen(filename.c_str(), "rb");
+    const bool exists = target != nullptr;
+    if (!exists && errno != ENOENT) {
+        std::cerr << "Error: Cannot replace " << filename << "\n";
         std::remove(temp.c_str());
         return false;
+    }
+    if (exists) {
+        std::fclose(target);
+        if ((std::remove(backup.c_str()) != 0 && errno != ENOENT) ||
+            std::rename(filename.c_str(), backup.c_str()) != 0) {
+            std::cerr << "Error: Could not back up " << filename << " to " << backup << "\n";
+            std::remove(temp.c_str());
+            return false;
+        }
     }
 #endif
     if (std::rename(temp.c_str(), filename.c_str()) != 0) {
         std::cerr << "Error: Could not rename " << temp << " to " << filename << "\n";
+#ifdef _WIN32
+        if (exists && std::rename(backup.c_str(), filename.c_str()) != 0)
+            std::cerr << "Error: Restore failed. Previous data is in " << backup << "\n";
+#endif
         std::remove(temp.c_str());
         return false;
     }
+#ifdef _WIN32
+    if (exists && std::remove(backup.c_str()) != 0)
+        std::cerr << "Warning: Could not remove " << backup << "\n";
+#endif
     std::cout << "Data saved to " << filename << "\n";
     return true;
 }
@@ -64,11 +101,12 @@ std::vector<std::string> FileManager::split(const std::string& str, char delimit
     while (std::getline(ss, token, delimiter)) {
         tokens.push_back(token);
     }
+    if (!str.empty() && str.back() == delimiter) tokens.emplace_back();
     return tokens;
 }
 
 bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, const std::string& filename) {
-    std::ifstream file(filename);
+    std::ifstream file(filename, std::ios::binary);
     if (!file.is_open()) {
         std::cerr << "Error: Could not open file for reading: " << filename << "\n";
         return false;
@@ -91,6 +129,7 @@ bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, cons
     
     while (std::getline(file, line)) {
         lineNumber++;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
         
         std::vector<std::string> tokens = split(line, ',');
@@ -112,7 +151,11 @@ bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, cons
             std::string farm = tokens[2];
             std::string location = tokens[3];
             std::string installDate = tokens[4];
-            int status = std::stoi(tokens[5]);
+            if (deviceId.empty()) throw std::invalid_argument("empty device ID");
+            std::size_t pos;
+            int status = std::stoi(tokens[5], &pos);
+            if (pos != tokens[5].size() || status < 0 || status > 2)
+                throw std::invalid_argument("invalid status");
             
             if (!Utils::isValidDate(installDate)) {
                 std::cerr << "Warning: Line " << lineNumber << " has invalid date. Skipping.\n";
@@ -123,32 +166,32 @@ bool FileManager::loadFromCSV(std::map<std::string, SolarDevice*>& devices, cons
             std::unique_ptr<SolarDevice> device;
             
             if (deviceType == "Panel") {
-                double panelArea = std::stod(tokens[6]);
-                double efficiency = std::stod(tokens[7]);
-                double degradation = std::stod(tokens[8]);
-                double currentOutput = std::stod(tokens[9]);
+                double panelArea = parseConfig(tokens[6], Utils::panelArea);
+                double efficiency = parseConfig(tokens[7], Utils::ratedEfficiency);
+                double degradation = parseConfig(tokens[8], Utils::degradation);
+                double currentOutput = parseNumber(tokens[9]);
                 device = std::make_unique<SolarPanel>(deviceId, farm, location, installDate, status,
                                        panelArea, efficiency, degradation, currentOutput);
             }
             else if (deviceType == "Inverter") {
-                double capacityKW = std::stod(tokens[10]);
-                double tempThreshold = std::stod(tokens[11]);
-                double currentTemp = std::stod(tokens[12]);
-                double currentOutputKW = std::stod(tokens[13]);
+                double capacityKW = parseConfig(tokens[10], Utils::capacityKW);
+                double tempThreshold = parseConfig(tokens[11], Utils::tempThreshold);
+                double currentTemp = parseNumber(tokens[12]);
+                double currentOutputKW = parseNumber(tokens[13]);
                 device = std::make_unique<Inverter>(deviceId, farm, location, installDate, status,
                                      capacityKW, tempThreshold, currentTemp, currentOutputKW);
             }
             else if (deviceType == "WeatherStation") {
-                double irradiance = std::stod(tokens[14]);
-                double temperature = std::stod(tokens[15]);
-                double windSpeed = std::stod(tokens[16]);
+                double irradiance = parseNumber(tokens[14]);
+                double temperature = parseNumber(tokens[15]);
+                double windSpeed = parseNumber(tokens[16]);
                 device = std::make_unique<WeatherStation>(deviceId, farm, location, installDate, status,
                                            irradiance, temperature, windSpeed);
             }
             else if (deviceType == "GridTieMeter") {
-                double gridVoltage = std::stod(tokens[17]);
-                double ratedVoltage = std::stod(tokens[18]);
-                double capacity = std::stod(tokens[19]);
+                double gridVoltage = parseNumber(tokens[17]);
+                double ratedVoltage = parseConfig(tokens[18], Utils::ratedVoltage);
+                double capacity = parseConfig(tokens[19], Utils::capacityKW);
                 device = std::make_unique<GridTieMeter>(deviceId, farm, location, installDate, status,
                                          capacity, gridVoltage, ratedVoltage);
             }

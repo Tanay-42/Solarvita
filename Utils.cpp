@@ -1,6 +1,7 @@
 #include "Utils.h"
 #include <ctime>
 #include <cctype>
+#include <cmath>
 
 namespace Utils {
 
@@ -40,7 +41,7 @@ std::string readNonEmptyLine(const std::string& prompt) {
     std::string input;
     while (true) {
         std::cout << prompt;
-        std::getline(std::cin, input);
+        if (!std::getline(std::cin, input)) throw InputClosed{};
         if (!input.empty()) {
             return input;
         }
@@ -53,7 +54,7 @@ int readIntInRange(const std::string& prompt, int minVal, int maxVal) {
     int value;
     while (true) {
         std::cout << prompt;
-        std::getline(std::cin, input);
+        if (!std::getline(std::cin, input)) throw InputClosed{};
         if (input.empty()) {
             std::cout << "Input cannot be empty. Please enter a number between " << minVal << " and " << maxVal << ".\n";
             continue;
@@ -75,7 +76,7 @@ double readNonNegativeDouble(const std::string& prompt) {
     double value;
     while (true) {
         std::cout << prompt;
-        std::getline(std::cin, input);
+        if (!std::getline(std::cin, input)) throw InputClosed{};
         if (input.empty()) {
             std::cout << "Input cannot be empty. Please enter a non-negative number.\n";
             continue;
@@ -89,6 +90,15 @@ double readNonNegativeDouble(const std::string& prompt) {
         } else {
             std::cout << "Invalid number. Please enter a valid non-negative number.\n";
         }
+    }
+}
+
+double readSignedDouble(const std::string& prompt) {
+    while (true) {
+        std::istringstream input(readNonEmptyLine(prompt));
+        double value;
+        if (input >> value && input.eof() && std::isfinite(value)) return value;
+        std::cout << "Invalid number. Please enter a finite number.\n";
     }
 }
 
